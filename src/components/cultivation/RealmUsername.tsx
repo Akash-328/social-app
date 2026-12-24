@@ -1,4 +1,3 @@
-
 import { useEffect, useRef } from 'react';
 import {
   Animated,
@@ -9,7 +8,8 @@ import {
   type TextStyle,
 } from 'react-native';
 
-import { getRealmForXp } from './realm-styles';
+import { useTheme } from '../../theme';
+import { getRealmForXp, getRealmTextColor } from './realm-styles';
 
 type RealmUsernameProps = {
   username: string;
@@ -24,7 +24,9 @@ export function RealmUsername({
   style,
   showRealm = false,
 }: RealmUsernameProps) {
+  const { scheme } = useTheme();
   const realm = getRealmForXp(xp);
+  const textColor = getRealmTextColor(xp, scheme);
   const shimmer = useRef(new Animated.Value(1)).current;
 
   const realmTier =
@@ -79,7 +81,7 @@ export function RealmUsername({
       style={[
         styles.username,
         {
-          color: realm.color,
+          color: textColor,
           fontWeight: realmTier >= 4 ? '800' : '700',
           letterSpacing: realmTier >= 5 ? 0.35 : 0,
         },
@@ -93,7 +95,7 @@ export function RealmUsername({
           style={[
             styles.realmLabel,
             {
-              color: realm.color,
+              color: textColor,
               opacity: shimmer,
               fontWeight: realmTier >= 4 ? '700' : '600',
               letterSpacing: realmTier >= 3 ? 0.3 : 0.1,

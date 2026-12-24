@@ -943,7 +943,7 @@ export default function PublicHub() {
                       </View>
 
                       {post.body ? (
-                        <Text style={polishStyles.postBody}>
+                        <Text style={[polishStyles.postBody, { color: colors.ink }]}>
                           {post.body}
                         </Text>
                       ) : null}

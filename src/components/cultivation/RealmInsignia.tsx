@@ -1,4 +1,3 @@
-
 import { useEffect, useRef } from 'react';
 import {
   Animated,
@@ -10,7 +9,8 @@ import {
   type ViewStyle,
 } from 'react-native';
 
-import { getRealmForXp } from './realm-styles';
+import { useTheme } from '../../theme';
+import { getRealmForXp, getRealmTextColor } from './realm-styles';
 
 type RealmInsigniaProps = {
   xp: number;
@@ -25,7 +25,10 @@ export function RealmInsignia({
   size = 'small',
   style,
 }: RealmInsigniaProps) {
+  const { scheme } = useTheme();
   const realm = getRealmForXp(xp);
+  const textColor = getRealmTextColor(xp, scheme);
+  const symbolColor = scheme === 'light' ? textColor : realm.color;
   const isMedium = size === 'medium';
 
   const realmTier =
@@ -96,7 +99,7 @@ export function RealmInsignia({
         style={[
           styles.symbol,
           {
-            color: realm.color,
+            color: symbolColor,
             fontSize: isMedium ? 19 : 14,
             opacity: realmTier >= 2 ? 0.95 : 1,
             transform: [
@@ -114,7 +117,7 @@ export function RealmInsignia({
           style={[
             styles.name,
             {
-              color: realm.color,
+              color: textColor,
               fontSize: isMedium ? 11 : 9,
               fontWeight: realmTier >= 4 ? '700' : '600',
               letterSpacing: realmTier >= 3 ? 0.25 : 0,

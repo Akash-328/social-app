@@ -1,4 +1,3 @@
-
 export type Realm = {
   id: string;
   name: string;
@@ -72,6 +71,28 @@ export const REALMS: Realm[] = [
     symbol: '\u273A',
   },
 ];
+
+// Darker, high-contrast text variants for light backgrounds only.
+// Original pastel/gold realm colors remain untouched for dark mode and effects.
+const LIGHT_TEXT_COLORS: Record<string, string> = {
+  'body-tempering': '#5D6673',
+  'qi-gathering': '#0C7B78',
+  'foundation-establishment': '#237A54',
+  'core-formation': '#6B3EB5',
+  'nascent-soul': '#2561A8',
+  'heavenly-realm': '#B42318',
+};
+
+export function getRealmTextColor(
+  xp: number,
+  scheme: 'light' | 'dark'
+): string {
+  const realm = getRealmForXp(xp);
+  if (scheme === 'light') {
+    return LIGHT_TEXT_COLORS[realm.id] ?? realm.color;
+  }
+  return realm.color;
+}
 
 export type RealmProgress = {
   realm: Realm;
