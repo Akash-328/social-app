@@ -1,0 +1,972 @@
+import { Ionicons } from '@expo/vector-icons';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  FlatList,
+  Image,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { ErrorMessage } from '../../../components/basics';
+import {
+  blockInPersonal,
+  respondToRequest,
+  sendFriendRequest,
+  unblock,
+} from '../../../lib/friends';
+import { identityFor, useIdentities } from '../../../lib/identities';
+import {
+  deleteMessageForEveryone,
+  fetchConversations,
+  fetchMessages,
+  fetchPinnedMessages,
+  hideMessageForMe,
+  pinMessage,
+  sendMessage,
+  subscribeToMessages,
+  unpinMessage,
+  type ConversationSummary,
+  type Message,
+  type PinnedMessage,
+} from '../../../lib/messaging';
+import {
+  createSignedUrls,
+  fetchAttachmentsForMessages,
+  pickAndSendPhoto,
+  savePhotoToGallery,
+} from '../../../lib/photos';
+import { createAvatarSignedUrls } from '../../../lib/profile';
+import { supabase } from '../../../lib/supabase';
+import { spacing, useTheme, type Palette } from '../../../theme';
+
+type ChatStyles = ReturnType<typeof createStyles>;
+
+type Peer = {
+  identityId: string;
+  username: string;
+  displayName: string;
+  relation: 'friends' | 'request_sent' | 'request_received' | 'none';
+  friendshipId: string | null;
+  blockedByMe: boolean;
+};
+
+function formatBubbleTime(iso: string): string {
+  const d = new Date(iso);
+  return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+function ChatAvatar({
+  label,
+  size,
+  photoUrl,
+  color,
+}: {
+  label: string;
+  size: number;
+  photoUrl?: string | null;
+  color: string;
+}) {
+  const initial = (label || '?').trim().charAt(0).toUpperCase();
+
+  if (photoUrl) {
+    return <Image source={{ uri: photoUrl }} style={{ width: size, height: size, borderRadius: size / 2 }} />;
+  }
+
+  return (
+    <View
+      style={{
+        width: size,
+        height: size,
+        borderRadius: size / 2,
+        backgroundColor: color,
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}>
+      <Text style={{ color: '#ffffff', fontWeight: '700', fontSize: size * 0.42 }}>{initial}</Text>
+    </View>
+  );
+}
+
+type BubbleProps = {
+  message: Message;
+  mine: boolean;
+  photoUrl: string | null | undefined;
+  repliedBody: string | undefined;
+  highlighted: boolean;
+  styles: ChatStyles;
+  onOpenMenu: (message: Message) => void;
+  onOpenPhoto: (url: string) => void;
+};
+
+// Memoized so a bubble only redraws when its own data changes.
+const MessageBubble = memo(function MessageBubble({
+  message,
+  mine,
+  photoUrl,
+  repliedBody,
+  highlighted,
+  styles,
+  onOpenMenu,
+  onOpenPhoto,
+}: BubbleProps) {
+  const deleted = Boolean(message.deleted_at);
+
+  return (
+    <Pressable
+      onPress={photoUrl ? () => onOpenPhoto(photoUrl) : () => onOpenMenu(message)}
+      onLongPress={() => onOpenMenu(message)}
+      style={[
+        styles.bubble,
+        mine ? styles.bubbleMine : styles.bubbleTheirs,
+        photoUrl ? styles.bubblePhoto : null,
+        highlighted ? styles.bubbleHighlight : null,
+      ]}>
+      {repliedBody !== undefined && (
+        <View style={[styles.replyPreview, mine ? styles.replyPreviewMine : styles.replyPreviewTheirs]}>
+          <Text
+            style={[styles.replyPreviewText, mine ? styles.replyTextMine : styles.replyTextTheirs]}
+            numberOfLines={1}>
+            {repliedBody}
+          </Text>
+        </View>
+      )}
+      {photoUrl ? (
+        <Image source={{ uri: photoUrl }} style={styles.photo} resizeMode="cover" />
+      ) : (
+        <Text
+          style={[
+            styles.bubbleText,
+            mine ? styles.bubbleTextMine : styles.bubbleTextTheirs,
+            deleted && styles.bubbleTextDeleted,
+          ]}>
+          {message.body}
+        </Text>
+      )}
+      <Text style={[styles.bubbleTime, mine ? styles.bubbleTimeMine : styles.bubbleTimeTheirs]}>
+        {formatBubbleTime(message.created_at)}
+      </Text>
+    </Pressable>
+  );
+});
+
+export default function Conversation() {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  const router = useRouter();
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const { identities } = useIdentities();
+  const myIdentityId = identityFor(identities, 'personal')?.id;
+
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [conversation, setConversation] = useState<ConversationSummary | null>(null);
+  const [headerPhotoUrl, setHeaderPhotoUrl] = useState<string | null>(null);
+  const [headerReady, setHeaderReady] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [peer, setPeer] = useState<Peer | null>(null);
+  const [peerBusy, setPeerBusy] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
+  const [sendingPhoto, setSendingPhoto] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [photoUrls, setPhotoUrls] = useState<Map<string, string>>(new Map());
+  const [viewerUrl, setViewerUrl] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [replyingTo, setReplyingTo] = useState<Message | null>(null);
+  const [pinned, setPinned] = useState<PinnedMessage[]>([]);
+  const [menuMessage, setMenuMessage] = useState<Message | null>(null);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+
+  const listRef = useRef<FlatList<Message>>(null);
+  const photoUrlsRef = useRef<Map<string, string>>(new Map());
+  photoUrlsRef.current = photoUrls;
+
+  const title = conversation?.display_title ?? 'Chat';
+  const isGroup = (conversation?.participant_count ?? 0) > 2;
+  const peerName = peer ? peer.displayName || peer.username : '';
+
+  async function loadPhotosFor(messageIds: string[]) {
+    try {
+      const attachments = await fetchAttachmentsForMessages(messageIds);
+      if (attachments.size === 0) return;
+      const signed = await createSignedUrls([...attachments.values()].map((a) => a.storagePath));
+      setPhotoUrls((current) => {
+        const next = new Map(current);
+        for (const [messageId, attachment] of attachments) {
+          const url = signed.get(attachment.storagePath);
+          if (url) next.set(messageId, url);
+        }
+        return next;
+      });
+    } catch (loadError) {
+      console.warn('Could not load photos:', loadError);
+    }
+  }
+
+  async function loadPinned() {
+    if (!id) return;
+    try {
+      setPinned(await fetchPinnedMessages(id));
+    } catch (pinError) {
+      console.warn('Could not load pinned messages:', pinError);
+    }
+  }
+
+  // Who is on the other side of a one-to-one chat, and are we friends?
+  async function loadPeer() {
+    if (!id) return;
+    try {
+      const { data, error: peerError } = await supabase.rpc('get_chat_peer', {
+        p_conversation_id: id,
+      });
+      if (peerError) {
+        console.warn('Could not load chat peer:', peerError.message);
+        return;
+      }
+      const row = Array.isArray(data) ? data[0] : null;
+      if (!row) {
+        setPeer(null);
+        return;
+      }
+      setPeer({
+        identityId: row.peer_identity_id,
+        username: row.peer_username,
+        displayName: row.peer_display_name,
+        relation: row.relation,
+        friendshipId: row.friendship_id ?? null,
+        blockedByMe: Boolean(row.blocked_by_me),
+      });
+    } catch (peerLoadError) {
+      console.warn('Could not load chat peer:', peerLoadError);
+    }
+  }
+
+  async function runPeerAction(action: () => Promise<{ error: string | null }>) {
+    setPeerBusy(true);
+    setError(null);
+    try {
+      const { error: actionError } = await action();
+      if (actionError) setError(actionError);
+      await loadPeer();
+    } finally {
+      setPeerBusy(false);
+    }
+  }
+
+  function handleBlockPeer() {
+    if (!peer) return;
+    Alert.alert(
+      `Block ${peerName}?`,
+      "They won't be able to message you, and you won't be able to message them.",
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Block',
+          style: 'destructive',
+          onPress: () => void runPeerAction(() => blockInPersonal(peer.username)),
+        },
+      ]
+    );
+  }
+
+  // Adds any messages the screen is missing, without touching the ones it has.
+  async function addMissingMessages() {
+    if (!id) return;
+    try {
+      const fetched = await fetchMessages(id);
+      setMessages((current) => {
+        const known = new Set(current.map((m) => m.id));
+        const missing = fetched.filter((m) => !known.has(m.id));
+        if (missing.length === 0) return current;
+        return [...current, ...missing].sort(
+          (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+        );
+      });
+    } catch (fetchError) {
+      console.warn('Could not refresh messages:', fetchError);
+    }
+  }
+
+  useEffect(() => {
+    if (!id) return;
+
+    let active = true;
+
+    // Clear the previous chat's header while the new one loads.
+    setHeaderReady(false);
+    setConversation(null);
+    setHeaderPhotoUrl(null);
+    setPeer(null);
+
+    // Load the chat name and avatar independently of the messages.
+    void (async () => {
+      try {
+        const conversations = await fetchConversations();
+        if (!active) return;
+
+        const found = conversations.find((c) => c.conversation_id === id) ?? null;
+        setConversation(found);
+
+        if (found?.other_avatar_url) {
+          const signed = await createAvatarSignedUrls([found.other_avatar_url]);
+          if (!active) return;
+
+          setHeaderPhotoUrl(signed.get(found.other_avatar_url) ?? null);
+        }
+
+        if (active) setHeaderReady(true);
+      } catch (headerError) {
+        console.warn('Could not load chat header:', headerError);
+        if (active) setHeaderReady(true);
+      }
+    })();
+
+    // Messages load independently; they do not wait for the header.
+    (async () => {
+      try {
+        const loadedMessages = await fetchMessages(id);
+        if (!active) return;
+
+        setMessages(loadedMessages);
+        setLoading(false);
+
+        void loadPhotosFor(loadedMessages.map((m) => m.id));
+        void loadPinned();
+        void loadPeer();
+      } catch (loadError) {
+        console.warn('Could not load messages:', loadError);
+        if (active) setLoading(false);
+      }
+    })();
+
+    const unsubscribe = subscribeToMessages(id, (message) => {
+      setMessages((current) => {
+        const existingIndex = current.findIndex((m) => m.id === message.id);
+        if (existingIndex === -1) return [...current, message];
+        const updated = [...current];
+        updated[existingIndex] = message;
+        return updated;
+      });
+      if (!message.deleted_at && !photoUrlsRef.current.has(message.id)) {
+        void loadPhotosFor([message.id]);
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [id]);
+
+  // The list is flipped, so index 0 is the newest message and sits at the bottom.
+  const listData = useMemo(() => [...messages].reverse(), [messages]);
+  const messagesById = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
+
+  function jumpToMessage(messageId: string) {
+    const index = listData.findIndex((m) => m.id === messageId);
+    if (index === -1) {
+      setError('That message is not available.');
+      return;
+    }
+    listRef.current?.scrollToIndex({ index, viewPosition: 0.5, animated: true });
+    setHighlightedId(messageId);
+    setTimeout(() => setHighlightedId((current) => (current === messageId ? null : current)), 1800);
+  }
+
+  const openMenu = useCallback((message: Message) => {
+    if (message.deleted_at) return;
+    setMenuMessage(message);
+  }, []);
+
+  const openPhoto = useCallback((url: string) => {
+    setViewerUrl(url);
+  }, []);
+
+  async function handleTogglePin(message: Message) {
+    setMenuMessage(null);
+    const isPinned = pinned.some((p) => p.message_id === message.id);
+    const { error: pinError } = isPinned ? await unpinMessage(message.id) : await pinMessage(message.id);
+    if (pinError) {
+      setError(pinError);
+      return;
+    }
+    await loadPinned();
+  }
+
+  async function handleDeleteForMe(message: Message) {
+    setMenuMessage(null);
+    const { error: hideError } = await hideMessageForMe(message.id);
+    if (hideError) {
+      setError(hideError);
+      return;
+    }
+    setMessages((current) => current.filter((m) => m.id !== message.id));
+  }
+
+  async function handleDeleteForEveryone(message: Message) {
+    setMenuMessage(null);
+    const { error: deleteError } = await deleteMessageForEveryone(message.id);
+    if (deleteError) {
+      setError(deleteError);
+      return;
+    }
+    setMessages((current) =>
+      current.map((m) =>
+        m.id === message.id
+          ? { ...m, body: 'This message was deleted.', deleted_at: new Date().toISOString() }
+          : m
+      )
+    );
+  }
+
+  async function handleSend() {
+    const text = draft.trim();
+    if (!id || !text || sending) return;
+
+    const replyTarget = replyingTo;
+
+    // Clear the box right away so sending feels instant.
+    setError(null);
+    setDraft('');
+    setReplyingTo(null);
+    setSending(true);
+
+    try {
+      const { error: sendError } = await sendMessage(id, text, replyTarget?.id);
+      if (sendError) {
+        // Put the text back so nothing is lost.
+        setError(sendError);
+        setDraft(text);
+        setReplyingTo(replyTarget);
+        return;
+      }
+      // Show the new message now, without waiting for the live connection.
+      await addMissingMessages();
+      listRef.current?.scrollToOffset({ offset: 0, animated: true });
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function handleAttachPhoto() {
+    if (!id) return;
+    setError(null);
+    setSendingPhoto(true);
+    try {
+      const result = await pickAndSendPhoto(id);
+      if (result && result.error) {
+        setError(result.error);
+      }
+    } finally {
+      setSendingPhoto(false);
+    }
+  }
+
+  async function handleSavePhoto() {
+    if (!viewerUrl) return;
+    setSaving(true);
+    try {
+      const { error: saveError } = await savePhotoToGallery(viewerUrl);
+      Alert.alert(saveError ? 'Could not save photo' : 'Saved', saveError ?? 'Photo saved to your gallery.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const renderItem = useCallback(
+    ({ item }: { item: Message }) => {
+      const deleted = Boolean(item.deleted_at);
+      const replied = item.reply_to_message_id ? messagesById.get(item.reply_to_message_id) : undefined;
+      return (
+        <MessageBubble
+          message={item}
+          mine={item.sender_identity_id === myIdentityId}
+          photoUrl={deleted ? null : photoUrls.get(item.id)}
+          repliedBody={replied ? replied.body : undefined}
+          highlighted={highlightedId === item.id}
+          styles={styles}
+          onOpenMenu={openMenu}
+          onOpenPhoto={openPhoto}
+        />
+      );
+    },
+    [messagesById, myIdentityId, photoUrls, highlightedId, styles, openMenu, openPhoto]
+  );
+
+  const menuIsPinned = menuMessage ? pinned.some((p) => p.message_id === menuMessage.id) : false;
+  const menuIsMine = menuMessage ? menuMessage.sender_identity_id === myIdentityId : false;
+  const canSend = Boolean(draft.trim()) && !sending;
+  const showPeerBanner = peer !== null && !isGroup && (peer.relation !== 'friends' || peer.blockedByMe);
+
+  return (
+    <SafeAreaView style={styles.screen}>
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior="padding"
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}>
+        <View style={styles.header}>
+          <Pressable onPress={() => router.back()} hitSlop={12} style={styles.backButton}>
+            <Ionicons name="arrow-back" size={24} color={colors.ink} />
+          </Pressable>
+
+          <Pressable
+            onPress={() => setProfileOpen(true)}
+            disabled={!headerReady}
+            style={styles.headerProfile}>
+            {headerReady ? (
+              <>
+                <ChatAvatar
+                  label={title}
+                  size={40}
+                  photoUrl={headerPhotoUrl}
+                  color={colors.personal}
+                />
+                <View style={styles.headerText}>
+                  <Text style={styles.headerTitle} numberOfLines={1}>
+                    {title}
+                  </Text>
+                  {isGroup && (
+                    <Text style={styles.headerSubtitle} numberOfLines={1}>
+                      {conversation?.participant_count} members
+                    </Text>
+                  )}
+                </View>
+              </>
+            ) : (
+              <View style={{ height: 40 }} />
+            )}
+          </Pressable>
+        </View>
+
+        {showPeerBanner && peer && (
+          <View style={styles.peerBanner}>
+            {peer.blockedByMe ? (
+              <>
+                <Text style={styles.peerBannerText}>You blocked {peerName}.</Text>
+                <View style={styles.peerActions}>
+                  <Pressable
+                    disabled={peerBusy}
+                    onPress={() => void runPeerAction(() => unblock(peer.identityId))}
+                    style={styles.peerButton}>
+                    <Text style={styles.peerButtonText}>Unblock</Text>
+                  </Pressable>
+                </View>
+              </>
+            ) : (
+              <>
+                <Text style={styles.peerBannerText}>
+                  {peer.relation === 'request_sent'
+                    ? `Friend request sent to ${peerName}.`
+                    : peer.relation === 'request_received'
+                      ? `${peerName} sent you a friend request.`
+                      : `${peerName} is not in your friends.`}
+                </Text>
+                <View style={styles.peerActions}>
+                  {peer.relation === 'none' && (
+                    <Pressable
+                      disabled={peerBusy}
+                      onPress={() => void runPeerAction(() => sendFriendRequest(peer.username))}
+                      style={styles.peerButton}>
+                      <Text style={styles.peerButtonText}>Add friend</Text>
+                    </Pressable>
+                  )}
+                  {peer.relation === 'request_received' && peer.friendshipId && (
+                    <Pressable
+                      disabled={peerBusy}
+                      onPress={() => void runPeerAction(() => respondToRequest(peer.friendshipId as string, true))}
+                      style={styles.peerButton}>
+                      <Text style={styles.peerButtonText}>Accept</Text>
+                    </Pressable>
+                  )}
+                  <Pressable disabled={peerBusy} onPress={handleBlockPeer} style={styles.peerButton}>
+                    <Text style={[styles.peerButtonText, styles.peerButtonDestructive]}>Block</Text>
+                  </Pressable>
+                </View>
+              </>
+            )}
+          </View>
+        )}
+
+        {pinned.length > 0 && (
+          <View style={styles.pinnedBar}>
+            {pinned.map((pin) => {
+              const pinnedMessage = messagesById.get(pin.message_id);
+              return (
+                <Pressable key={pin.message_id} onPress={() => jumpToMessage(pin.message_id)} style={styles.pinnedRow}>
+                  <Ionicons name="pin" size={14} color={colors.personal} />
+                  <Text style={styles.pinnedText} numberOfLines={1}>
+                    {pinnedMessage?.body ?? 'Pinned message'}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
+
+        {loading ? (
+          <ActivityIndicator color={colors.ink} style={styles.loading} />
+        ) : messages.length === 0 && !sendingPhoto ? (
+          <View style={styles.flex}>
+            <Text style={styles.empty}>Say hello 👋</Text>
+          </View>
+        ) : (
+          <FlatList
+            ref={listRef}
+            style={styles.flex}
+            inverted
+            data={listData}
+            keyExtractor={(item) => item.id}
+            renderItem={renderItem}
+            extraData={highlightedId}
+            contentContainerStyle={styles.messages}
+            ItemSeparatorComponent={() => <View style={styles.separator} />}
+            ListHeaderComponent={
+              sendingPhoto ? (
+                <View style={[styles.bubble, styles.bubbleMine, styles.bubblePhoto, styles.photoPlaceholder]}>
+                  <ActivityIndicator color="#ffffff" />
+                  <Text style={styles.photoPlaceholderText}>Sending photo…</Text>
+                </View>
+              ) : undefined
+            }
+            keyboardShouldPersistTaps="handled"
+            initialNumToRender={20}
+            maxToRenderPerBatch={12}
+            windowSize={9}
+            removeClippedSubviews={Platform.OS === 'android'}
+            onScrollToIndexFailed={({ index, averageItemLength }) => {
+              listRef.current?.scrollToOffset({ offset: index * averageItemLength, animated: true });
+              setTimeout(() => {
+                listRef.current?.scrollToIndex({ index, viewPosition: 0.5, animated: true });
+              }, 350);
+            }}
+          />
+        )}
+
+        <ErrorMessage message={error} />
+
+        {replyingTo && (
+          <View style={styles.replyingBar}>
+            <View style={styles.replyingAccent} />
+            <Text style={styles.replyingText} numberOfLines={1}>
+              Replying to: {replyingTo.body}
+            </Text>
+            <Pressable onPress={() => setReplyingTo(null)} hitSlop={10}>
+              <Ionicons name="close" size={20} color={colors.muted} />
+            </Pressable>
+          </View>
+        )}
+
+        <View style={styles.inputRow}>
+          <View style={styles.inputPill}>
+            <Pressable onPress={handleAttachPhoto} disabled={sendingPhoto} hitSlop={8} style={styles.attachButton}>
+              {sendingPhoto ? (
+                <ActivityIndicator color={colors.muted} size="small" />
+              ) : (
+                <Ionicons name="attach" size={26} color={colors.muted} />
+              )}
+            </Pressable>
+            <TextInput
+              style={styles.input}
+              value={draft}
+              onChangeText={setDraft}
+              placeholder="Message"
+              placeholderTextColor={colors.muted}
+              multiline
+            />
+          </View>
+          <Pressable
+            onPress={handleSend}
+            disabled={!canSend}
+            style={({ pressed }) => [
+              styles.sendButton,
+              !canSend && styles.sendButtonDisabled,
+              pressed && styles.sendButtonPressed,
+            ]}>
+            <Ionicons name="send" size={20} color="#ffffff" />
+          </Pressable>
+        </View>
+      </KeyboardAvoidingView>
+
+      <Modal visible={menuMessage !== null} transparent animationType="fade" onRequestClose={() => setMenuMessage(null)}>
+        <View style={styles.menuBackdrop}>
+          <Pressable style={styles.menuBackdropTap} onPress={() => setMenuMessage(null)} />
+          <View style={styles.menuSheet}>
+            <Pressable
+              style={styles.menuItem}
+              onPress={() => {
+                if (menuMessage) setReplyingTo(menuMessage);
+                setMenuMessage(null);
+              }}>
+              <Ionicons name="arrow-undo-outline" size={20} color={colors.ink} />
+              <Text style={styles.menuItemText}>Reply</Text>
+            </Pressable>
+            <Pressable style={styles.menuItem} onPress={() => menuMessage && handleTogglePin(menuMessage)}>
+              <Ionicons name={menuIsPinned ? 'pin-outline' : 'pin'} size={20} color={colors.ink} />
+              <Text style={styles.menuItemText}>{menuIsPinned ? 'Unpin' : 'Pin'}</Text>
+            </Pressable>
+            <Pressable style={styles.menuItem} onPress={() => menuMessage && handleDeleteForMe(menuMessage)}>
+              <Ionicons name="trash-outline" size={20} color="#d32f2f" />
+              <Text style={[styles.menuItemText, styles.menuItemDestructive]}>Delete for me</Text>
+            </Pressable>
+            {menuIsMine && (
+              <Pressable
+                style={styles.menuItem}
+                onPress={() => menuMessage && handleDeleteForEveryone(menuMessage)}>
+                <Ionicons name="trash" size={20} color="#d32f2f" />
+                <Text style={[styles.menuItemText, styles.menuItemDestructive]}>Delete for everyone</Text>
+              </Pressable>
+            )}
+            <Pressable style={styles.menuItem} onPress={() => setMenuMessage(null)}>
+              <Ionicons name="close" size={20} color={colors.ink} />
+              <Text style={styles.menuItemText}>Cancel</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={profileOpen} animationType="slide" onRequestClose={() => setProfileOpen(false)}>
+        <SafeAreaView style={styles.profileScreen}>
+          <View style={styles.profileHeader}>
+            <Pressable onPress={() => setProfileOpen(false)} hitSlop={12} style={styles.backButton}>
+              <Ionicons name="arrow-back" size={24} color={colors.ink} />
+            </Pressable>
+            <Text style={styles.profileHeaderTitle}>{isGroup ? 'Group info' : 'Profile'}</Text>
+          </View>
+          <View style={styles.profileBody}>
+            <ChatAvatar label={title} size={128} photoUrl={headerPhotoUrl} color={colors.personal} />
+            <Text style={styles.profileName}>{title}</Text>
+            {isGroup ? (
+              <Text style={styles.profileSubtitle}>{conversation?.participant_count} members</Text>
+            ) : peer ? (
+              <Text style={styles.profileSubtitle}>@{peer.username}</Text>
+            ) : (
+              <Text style={styles.profileSubtitle}>Personal chat</Text>
+            )}
+          </View>
+        </SafeAreaView>
+      </Modal>
+
+      <Modal visible={viewerUrl !== null} transparent animationType="fade" onRequestClose={() => setViewerUrl(null)}>
+        <View style={styles.viewerBackdrop}>
+          {viewerUrl && (
+            <Image source={{ uri: viewerUrl }} style={styles.viewerImage} resizeMode="contain" />
+          )}
+          <SafeAreaView style={styles.viewerControls}>
+            <Pressable onPress={() => setViewerUrl(null)} style={styles.viewerButton}>
+              <Text style={styles.viewerButtonText}>Close</Text>
+            </Pressable>
+            <Pressable onPress={handleSavePhoto} disabled={saving} style={styles.viewerButton}>
+              {saving ? (
+                <ActivityIndicator color="#ffffff" />
+              ) : (
+                <Text style={styles.viewerButtonText}>Save to gallery</Text>
+              )}
+            </Pressable>
+          </SafeAreaView>
+        </View>
+      </Modal>
+    </SafeAreaView>
+  );
+}
+
+function createStyles(colors: Palette) {
+  return StyleSheet.create({
+    flex: { flex: 1 },
+    screen: { flex: 1, backgroundColor: colors.background },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: spacing.small,
+      paddingVertical: 8,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border,
+      backgroundColor: colors.background,
+    },
+    backButton: { padding: 8 },
+    headerProfile: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 2 },
+    headerText: { flex: 1 },
+    headerTitle: { fontSize: 17, fontWeight: '700', color: colors.ink },
+    headerSubtitle: { fontSize: 12, color: colors.muted },
+    peerBanner: {
+      backgroundColor: colors.surface,
+      paddingHorizontal: spacing.medium,
+      paddingVertical: 10,
+      gap: 8,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border,
+    },
+    peerBannerText: { fontSize: 14, color: colors.ink },
+    peerActions: { flexDirection: 'row', gap: 10 },
+    peerButton: {
+      paddingHorizontal: 16,
+      paddingVertical: 8,
+      borderRadius: 18,
+      borderWidth: 1.5,
+      borderColor: colors.border,
+    },
+    peerButtonText: { fontSize: 14, fontWeight: '600', color: colors.personal },
+    peerButtonDestructive: { color: '#d32f2f' },
+    pinnedBar: {
+      backgroundColor: colors.surface,
+      paddingHorizontal: spacing.medium,
+      paddingVertical: 6,
+      gap: 6,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border,
+    },
+    pinnedRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    pinnedText: { flex: 1, fontSize: 13, color: colors.ink },
+    loading: { flex: 1 },
+    messages: { paddingHorizontal: 10, paddingVertical: spacing.medium },
+    separator: { height: 4 },
+    empty: { textAlign: 'center', color: colors.muted, marginTop: spacing.large },
+    bubble: {
+      maxWidth: '80%',
+      borderRadius: 18,
+      paddingTop: 7,
+      paddingBottom: 5,
+      paddingHorizontal: 12,
+    },
+    bubbleMine: {
+      backgroundColor: colors.personal,
+      alignSelf: 'flex-end',
+      borderBottomRightRadius: 4,
+    },
+    bubbleTheirs: {
+      backgroundColor: colors.surface,
+      alignSelf: 'flex-start',
+      borderBottomLeftRadius: 4,
+    },
+    bubbleHighlight: { borderWidth: 2, borderColor: colors.muted },
+    bubbleText: { fontSize: 16 },
+    bubbleTextMine: { color: '#ffffff' },
+    bubbleTextTheirs: { color: colors.ink },
+    bubbleTextDeleted: { fontStyle: 'italic', opacity: 0.7 },
+    bubblePhoto: { padding: 3 },
+    photo: { width: 230, height: 230, borderRadius: 15 },
+    photoPlaceholder: {
+      width: 230,
+      height: 230,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+    },
+    photoPlaceholderText: { color: '#ffffff', fontSize: 14 },
+    bubbleTime: { fontSize: 11, marginTop: 2, alignSelf: 'flex-end' },
+    bubbleTimeMine: { color: '#ffffffb3' },
+    bubbleTimeTheirs: { color: colors.muted },
+    replyPreview: {
+      borderLeftWidth: 3,
+      paddingLeft: 8,
+      marginBottom: 4,
+      paddingVertical: 2,
+    },
+    replyPreviewMine: { borderLeftColor: '#ffffffcc' },
+    replyPreviewTheirs: { borderLeftColor: colors.personal },
+    replyPreviewText: { fontSize: 13 },
+    replyTextMine: { color: '#ffffffe6' },
+    replyTextTheirs: { color: colors.muted },
+    replyingBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      backgroundColor: colors.surface,
+      paddingHorizontal: spacing.medium,
+      paddingVertical: 8,
+    },
+    replyingAccent: { width: 3, alignSelf: 'stretch', backgroundColor: colors.personal, borderRadius: 2 },
+    replyingText: { flex: 1, fontSize: 13, color: colors.ink },
+    inputRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-end',
+      gap: 8,
+      paddingHorizontal: 8,
+      paddingVertical: 8,
+    },
+    inputPill: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'flex-end',
+      backgroundColor: colors.surface,
+      borderRadius: 24,
+      paddingLeft: 6,
+      paddingRight: 8,
+    },
+    attachButton: { width: 40, height: 44, alignItems: 'center', justifyContent: 'center' },
+    input: {
+      flex: 1,
+      maxHeight: 120,
+      paddingHorizontal: 4,
+      paddingVertical: 11,
+      fontSize: 16,
+      color: colors.ink,
+    },
+    sendButton: {
+      width: 46,
+      height: 46,
+      borderRadius: 23,
+      backgroundColor: colors.personal,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    sendButtonDisabled: { opacity: 0.45 },
+    sendButtonPressed: { opacity: 0.85 },
+    menuBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: '#00000066' },
+    menuBackdropTap: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
+    menuSheet: {
+      backgroundColor: colors.background,
+      borderTopLeftRadius: 20,
+      borderTopRightRadius: 20,
+      paddingVertical: 8,
+    },
+    menuItem: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 16,
+      paddingVertical: 15,
+      paddingHorizontal: 24,
+    },
+    menuItemText: { fontSize: 16, color: colors.ink },
+    menuItemDestructive: { color: '#d32f2f' },
+    profileScreen: { flex: 1, backgroundColor: colors.background },
+    profileHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      paddingHorizontal: spacing.small,
+      paddingVertical: 8,
+    },
+    profileHeaderTitle: { fontSize: 18, fontWeight: '700', color: colors.ink },
+    profileBody: { alignItems: 'center', paddingTop: 32, gap: 12 },
+    profileName: { fontSize: 24, fontWeight: '700', color: colors.ink },
+    profileSubtitle: { fontSize: 14, color: colors.muted },
+    viewerBackdrop: { flex: 1, backgroundColor: '#000000ee', justifyContent: 'center' },
+    viewerImage: { flex: 1, width: '100%' },
+    viewerControls: {
+      position: 'absolute',
+      bottom: 0,
+      left: 0,
+      right: 0,
+      flexDirection: 'row',
+      justifyContent: 'space-around',
+      paddingVertical: spacing.medium,
+    },
+    viewerButton: {
+      paddingHorizontal: 20,
+      paddingVertical: 12,
+      borderRadius: 12,
+      backgroundColor: '#ffffff33',
+    },
+    viewerButtonText: { color: '#ffffff', fontSize: 15, fontWeight: '600' },
+  });
+}

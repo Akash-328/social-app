@@ -1,18 +1,134 @@
-import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router';
-import * as SplashScreen from 'expo-splash-screen';
-import { useColorScheme } from 'react-native';
 
-import { AnimatedSplashOverlay } from '@/components/animated-icon';
-import AppTabs from '@/components/app-tabs';
+import {
+  Fraunces_600SemiBold,
+  Fraunces_700Bold,
+  useFonts,
+} from '@expo-google-fonts/fraunces';
+import { Stack, useRouter, useSegments } from 'expo-router';
+import { useEffect } from 'react';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
-SplashScreen.preventAutoHideAsync();
+import { PushNotificationRegistrar } from '../components/PushNotificationRegistrar';
+import { AuthProvider, useAuth } from '../lib/auth';
+import { IdentitiesProvider, useIdentities } from '../lib/identities';
+import { ThemeProvider, useTheme } from '../theme';
 
-export default function TabLayout() {
-  const colorScheme = useColorScheme();
+/**
+ * Sends signed-out people to the welcome screen, and signed-in people without
+ * a Personal identity yet to the required setup screen.
+ */
+function AuthGate() {
+  const { colors } = useTheme();
+  const { session, loading: authLoading } = useAuth();
+  const { hasPersonal, loading: identitiesLoading } = useIdentities();
+  const segments = useSegments();
+  const router = useRouter();
+
+  const group = segments[0] as string | undefined;
+  const screen = segments[1] as string | undefined;
+  const inAuthArea = group === '(auth)';
+  const inSetupArea = group === '(setup)';
+  const onMandatoryPersonalScreen = inSetupArea && screen === 'personal';
+  const loading = authLoading || (session ? identitiesLoading : false);
+
+  useEffect(() => {
+    if (loading) return;
+
+    if (!session) {
+      if (!inAuthArea) router.replace('/welcome');
+      return;
+    }
+
+    if (inAuthArea) {
+      router.replace('/');
+      return;
+    }
+
+    if (!hasPersonal && !inSetupArea) {
+      router.replace('/personal');
+      return;
+    }
+
+    if (hasPersonal && onMandatoryPersonalScreen) {
+      router.replace('/');
+    }
+  }, [
+    session,
+    loading,
+    hasPersonal,
+    inAuthArea,
+    inSetupArea,
+    onMandatoryPersonalScreen,
+    router,
+  ]);
+
   return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-      <AnimatedSplashOverlay />
-      <AppTabs />
+    <>
+      <Stack
+        screenOptions={{
+          headerShown: false,
+          contentStyle: { backgroundColor: colors.background },
+        }}
+      />
+
+      {loading && (
+        <View style={[styles.loading, { backgroundColor: colors.background }]}>
+          <ActivityIndicator size="large" color={colors.ink} />
+        </View>
+      )}
+    </>
+  );
+}
+
+function AppContent() {
+  const { colors } = useTheme();
+  const [fontsLoaded] = useFonts({
+    Fraunces_600SemiBold,
+    Fraunces_700Bold,
+  });
+
+  if (!fontsLoaded) {
+    return (
+      <View
+        style={[
+          styles.loading,
+          {
+            backgroundColor: colors.background,
+            position: 'relative',
+          },
+        ]}
+      >
+        <ActivityIndicator size="large" color={colors.ink} />
+      </View>
+    );
+  }
+
+  return (
+    <AuthProvider>
+      <PushNotificationRegistrar />
+      <IdentitiesProvider>
+        <AuthGate />
+      </IdentitiesProvider>
+    </AuthProvider>
+  );
+}
+
+export default function RootLayout() {
+  return (
+    <ThemeProvider>
+      <AppContent />
     </ThemeProvider>
   );
 }
+
+const styles = StyleSheet.create({
+  loading: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});
