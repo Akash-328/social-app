@@ -9,6 +9,7 @@ import {
   RefreshControl,
   ScrollView,
   Share,
+  StyleSheet,
   Text,
   View,
 } from 'react-native';
@@ -611,7 +612,6 @@ export default function PublicHub() {
     const wasSaved = savedPostIds.has(post.id);
     setSavingPostId(post.id);
 
-    // Optimistic update; rolled back below if Supabase rejects it.
     setSavedPostIds((current) => {
       const next = new Set(current);
       if (wasSaved) next.delete(post.id);
@@ -793,7 +793,10 @@ export default function PublicHub() {
 
           <ScrollView
             style={styles.feedScroll}
-            contentContainerStyle={styles.feedContent}
+            contentContainerStyle={[
+              styles.feedContent,
+              polishStyles.feedContent,
+            ]}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
             refreshControl={
@@ -857,7 +860,7 @@ export default function PublicHub() {
                 ) : null}
               </View>
             ) : (
-              <View style={styles.postList}>
+              <View style={polishStyles.postList}>
                 {visiblePosts.map((post) => {
                   const authorName =
                     post.author?.display_name ||
@@ -867,19 +870,25 @@ export default function PublicHub() {
                   const authorXp = post.author?.cultivationXp ?? 0;
                   const isExpanded = expandedPostId === post.id;
                   const score = post.approveCount - post.disapproveCount;
+                  const scoreColor =
+                    score > 0
+                      ? '#36A77A'
+                      : score < 0
+                        ? '#D66A6A'
+                        : colors.ink;
 
                   return (
                     <View
                       key={post.id}
                       style={[
-                        styles.postCard,
+                        polishStyles.postCard,
                         {
-                          backgroundColor: colors.background,
-                          borderColor: colors.muted + '28',
+                          backgroundColor: colors.surface,
+                          borderColor: colors.border,
                         },
                       ]}
                     >
-                      <View style={styles.postHeader}>
+                      <View style={polishStyles.postHeader}>
                         <Pressable
                           onPress={() => openProfile(post.identity_id)}
                           hitSlop={4}
@@ -887,7 +896,7 @@ export default function PublicHub() {
                           <RealmAvatar
                             uri={post.author?.avatar_url}
                             xp={authorXp}
-                            size={31}
+                            size={32}
                           />
                         </Pressable>
 
@@ -934,7 +943,7 @@ export default function PublicHub() {
                       </View>
 
                       {post.body ? (
-                        <Text style={[styles.postBody, { color: colors.ink }]}>
+                        <Text style={polishStyles.postBody}>
                           {post.body}
                         </Text>
                       ) : null}
@@ -946,6 +955,7 @@ export default function PublicHub() {
                               key={item.id}
                               style={[
                                 styles.mediaUnavailable,
+                                polishStyles.mediaItem,
                                 { backgroundColor: colors.muted + '15' },
                               ]}
                             >
@@ -971,7 +981,7 @@ export default function PublicHub() {
                             <Image
                               key={item.id}
                               source={{ uri: item.signedUrl }}
-                              style={styles.postImage}
+                              style={[styles.postImage, polishStyles.mediaItem]}
                               resizeMode="cover"
                             />
                           );
@@ -987,6 +997,7 @@ export default function PublicHub() {
                             }}
                             style={[
                               styles.videoCard,
+                              polishStyles.mediaItem,
                               { backgroundColor: colors.muted + '15' },
                             ]}
                           >
@@ -1016,114 +1027,103 @@ export default function PublicHub() {
 
                       <View
                         style={[
-                          styles.postFooter,
-                          { borderTopColor: colors.muted + '25' },
+                          polishStyles.postFooter,
+                          { borderTopColor: colors.border },
                         ]}
                       >
-                        <View style={styles.reactionGroup}>
+                        <View
+                          style={[
+                            polishStyles.votePill,
+                            { backgroundColor: colors.background },
+                          ]}
+                        >
                           <Pressable
                             onPress={() =>
                               void handleReaction(post, 'approve')
                             }
                             disabled={reactingPostId === post.id}
-                            style={[
-                              styles.reactionButton,
-                              post.myReaction === 'approve' && {
-                                backgroundColor: '#36A77A18',
-                                borderColor: '#36A77A65',
-                              },
-                            ]}
+                            hitSlop={6}
+                            style={polishStyles.voteButton}
+                            accessibilityLabel="Approve post"
                           >
-                            {reactingPostId === post.id ? (
-                              <ActivityIndicator
-                                size="small"
-                                color="#36A77A"
-                              />
-                            ) : (
-                              <Ionicons
-                                name={
-                                  post.myReaction === 'approve'
-                                    ? 'arrow-up-circle'
-                                    : 'arrow-up-circle-outline'
-                                }
-                                size={20}
-                                color="#36A77A"
-                              />
-                            )}
-                            <Text
-                              style={[
-                                styles.reactionText,
-                                { color: '#36A77A' },
-                              ]}
-                            >
-                              Approve
-                            </Text>
-                            <Text
-                              style={[
-                                styles.reactionCount,
-                                { color: colors.ink },
-                              ]}
-                            >
-                              {post.approveCount}
-                            </Text>
+                            <Ionicons
+                              name={
+                                post.myReaction === 'approve'
+                                  ? 'arrow-up'
+                                  : 'arrow-up-outline'
+                              }
+                              size={21}
+                              color={
+                                post.myReaction === 'approve'
+                                  ? '#36A77A'
+                                  : colors.muted
+                              }
+                            />
                           </Pressable>
+
+                          {reactingPostId === post.id ? (
+                            <ActivityIndicator
+                              size="small"
+                              color={accent}
+                              style={polishStyles.voteSpinner}
+                            />
+                          ) : (
+                            <Text
+                              style={[
+                                polishStyles.voteScore,
+                                { color: scoreColor },
+                              ]}
+                            >
+                              {score}
+                            </Text>
+                          )}
 
                           <Pressable
                             onPress={() =>
                               void handleReaction(post, 'disapprove')
                             }
                             disabled={reactingPostId === post.id}
-                            style={[
-                              styles.reactionButton,
-                              post.myReaction === 'disapprove' && {
-                                backgroundColor: '#D66A6A18',
-                                borderColor: '#D66A6A65',
-                              },
-                            ]}
+                            hitSlop={6}
+                            style={polishStyles.voteButton}
+                            accessibilityLabel="Disapprove post"
                           >
                             <Ionicons
                               name={
                                 post.myReaction === 'disapprove'
-                                  ? 'arrow-down-circle'
-                                  : 'arrow-down-circle-outline'
+                                  ? 'arrow-down'
+                                  : 'arrow-down-outline'
                               }
-                              size={20}
-                              color="#D66A6A"
+                              size={21}
+                              color={
+                                post.myReaction === 'disapprove'
+                                  ? '#D66A6A'
+                                  : colors.muted
+                              }
                             />
-                            <Text
-                              style={[
-                                styles.reactionText,
-                                { color: '#D66A6A' },
-                              ]}
-                            >
-                              Disapprove
-                            </Text>
-                            <Text
-                              style={[
-                                styles.reactionCount,
-                                { color: colors.ink },
-                              ]}
-                            >
-                              {post.disapproveCount}
-                            </Text>
                           </Pressable>
                         </View>
 
-                        <View style={styles.postUtilityActions}>
+                        <View style={polishStyles.utilityActions}>
                           <Pressable
                             onPress={() =>
                               void handleToggleComments(post.id)
                             }
-                            style={styles.utilityButton}
+                            style={polishStyles.utilityButton}
+                            hitSlop={6}
+                            accessibilityLabel="View replies"
                           >
                             <Ionicons
-                              name="chatbubble-outline"
+                              name={
+                                isExpanded
+                                  ? 'chatbubble'
+                                  : 'chatbubble-outline'
+                              }
                               size={18}
                               color={isExpanded ? accent : colors.muted}
                             />
                             <Text
                               style={[
-                                styles.utilityCount,
+                                polishStyles.utilityCount,
                                 {
                                   color: isExpanded ? accent : colors.muted,
                                 },
@@ -1136,7 +1136,8 @@ export default function PublicHub() {
                           <Pressable
                             onPress={() => void handleToggleSave(post)}
                             disabled={savingPostId === post.id}
-                            style={styles.utilityButton}
+                            style={polishStyles.utilityButton}
+                            hitSlop={6}
                             accessibilityLabel={
                               savedPostIds.has(post.id)
                                 ? 'Unsave post'
@@ -1160,7 +1161,9 @@ export default function PublicHub() {
 
                           <Pressable
                             onPress={() => void handleShare(post)}
-                            style={styles.utilityButton}
+                            style={polishStyles.utilityButton}
+                            hitSlop={6}
+                            accessibilityLabel="Share post"
                           >
                             <Ionicons
                               name="share-social-outline"
@@ -1171,55 +1174,35 @@ export default function PublicHub() {
                         </View>
                       </View>
 
-                      <View style={styles.scoreLine}>
-                        <Text
+                      {isExpanded ? (
+                        <View
                           style={[
-                            styles.scoreText,
-                            {
-                              color:
-                                score > 0
-                                  ? '#36A77A'
-                                  : score < 0
-                                    ? '#D66A6A'
-                                    : colors.muted,
-                            },
+                            polishStyles.commentsWrap,
+                            { borderTopColor: colors.border },
                           ]}
                         >
-                          {score > 0 ? '+' : ''}
-                          {score} community score
-                        </Text>
-                        <Text
-                          style={[styles.scoreText, { color: colors.muted }]}
-                        >
-                          {post.commentsCount}{' '}
-                          {post.commentsCount === 1
-                            ? 'response'
-                            : 'responses'}
-                        </Text>
-                      </View>
-
-                      {isExpanded ? (
-                        <PublicComments
-                          postId={post.id}
-                          comments={comments}
-                          commentsLoading={commentsLoading}
-                          replyingTo={replyingTo}
-                          commentBody={commentBody}
-                          commenting={commenting}
-                          accent={accent}
-                          onOpenProfile={openProfile}
-                          onReply={setReplyingTo}
-                          onCancelReply={() => setReplyingTo(null)}
-                          onClose={() => {
-                            setExpandedPostId(null);
-                            setReplyingTo(null);
-                            setCommentBody('');
-                          }}
-                          onChangeCommentBody={setCommentBody}
-                          onSubmitComment={() => {
-                            void handleSubmitComment();
-                          }}
-                        />
+                          <PublicComments
+                            postId={post.id}
+                            comments={comments}
+                            commentsLoading={commentsLoading}
+                            replyingTo={replyingTo}
+                            commentBody={commentBody}
+                            commenting={commenting}
+                            accent={accent}
+                            onOpenProfile={openProfile}
+                            onReply={setReplyingTo}
+                            onCancelReply={() => setReplyingTo(null)}
+                            onClose={() => {
+                              setExpandedPostId(null);
+                              setReplyingTo(null);
+                              setCommentBody('');
+                            }}
+                            onChangeCommentBody={setCommentBody}
+                            onSubmitComment={() => {
+                              void handleSubmitComment();
+                            }}
+                          />
+                        </View>
                       ) : null}
                     </View>
                   );
@@ -1253,3 +1236,85 @@ export default function PublicHub() {
     </SafeAreaView>
   );
 }
+
+const polishStyles = StyleSheet.create({
+  feedContent: {
+    paddingHorizontal: 12,
+  },
+  postList: {
+    gap: 12,
+    paddingBottom: 96,
+  },
+  postCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 14,
+    gap: 10,
+    elevation: 1,
+  },
+  postHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  postBody: {
+    color: '#F2F0EB',
+    fontSize: 15,
+    lineHeight: 22,
+    // Overridden inline below for theme contrast on every card.
+  },
+  mediaItem: {
+    borderRadius: 12,
+  },
+  postFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 10,
+    borderTopWidth: 1,
+    marginTop: 2,
+  },
+  votePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 20,
+    paddingHorizontal: 4,
+    minHeight: 34,
+  },
+  voteButton: {
+    width: 32,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  voteScore: {
+    minWidth: 22,
+    textAlign: 'center',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  voteSpinner: {
+    width: 22,
+  },
+  utilityActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  utilityButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    borderRadius: 10,
+  },
+  utilityCount: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  commentsWrap: {
+    borderTopWidth: 1,
+    paddingTop: 8,
+  },
+});
