@@ -1,4 +1,3 @@
-
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -31,6 +30,11 @@ import {
   createPublicPostMediaUrls,
   fetchPublicPostMedia,
 } from '../../../lib/public-posts';
+import {
+  fetchSavedPublicPosts,
+  savePublicPost,
+  unsavePublicPost,
+} from '../../../lib/saved-posts';
 import type {
   FeedSort,
   FeedTab,
@@ -117,6 +121,8 @@ export default function PublicHub() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reactingPostId, setReactingPostId] = useState<string | null>(null);
+  const [savedPostIds, setSavedPostIds] = useState<Set<string>>(new Set());
+  const [savingPostId, setSavingPostId] = useState<string | null>(null);
 
   const [expandedPostId, setExpandedPostId] = useState<string | null>(null);
   const [comments, setComments] = useState<PublicComment[]>([]);
@@ -301,10 +307,26 @@ export default function PublicHub() {
     }
   }, [identity?.id, feedTab]);
 
+  const loadSavedIds = useCallback(async () => {
+    if (!identity?.id) {
+      setSavedPostIds(new Set());
+      return;
+    }
+
+    try {
+      const rows = await fetchSavedPublicPosts(identity.id);
+      setSavedPostIds(new Set(rows.map((row) => row.post_id)));
+    } catch (err) {
+      // Keep feed loading independent from saved-bookmark loading.
+      console.warn('Could not load saved posts:', err);
+    }
+  }, [identity?.id]);
+
   useFocusEffect(
     useCallback(() => {
       void loadPosts();
-    }, [loadPosts])
+      void loadSavedIds();
+    }, [loadPosts, loadSavedIds])
   );
 
   const visiblePosts = useMemo(() => {
@@ -580,6 +602,39 @@ export default function PublicHub() {
       });
     } catch (err) {
       setError(getErrorMessage(err, 'Could not share this post.'));
+    }
+  };
+
+  const handleToggleSave = async (post: PublicPost) => {
+    if (!identity || savingPostId) return;
+
+    const wasSaved = savedPostIds.has(post.id);
+    setSavingPostId(post.id);
+
+    // Optimistic update; rolled back below if Supabase rejects it.
+    setSavedPostIds((current) => {
+      const next = new Set(current);
+      if (wasSaved) next.delete(post.id);
+      else next.add(post.id);
+      return next;
+    });
+
+    try {
+      const result = wasSaved
+        ? await unsavePublicPost(identity.id, post.id)
+        : await savePublicPost(identity.id, post.id);
+
+      if (result.error) throw new Error(result.error);
+    } catch (err) {
+      setSavedPostIds((current) => {
+        const next = new Set(current);
+        if (wasSaved) next.add(post.id);
+        else next.delete(post.id);
+        return next;
+      });
+      setError(getErrorMessage(err, 'Could not update saved posts.'));
+    } finally {
+      setSavingPostId(null);
     }
   };
 
@@ -861,7 +916,7 @@ export default function PublicHub() {
                               { color: colors.muted },
                             ]}
                           >
-                            @{post.author?.username ?? 'user'} Â·{' '}
+                            @{post.author?.username ?? 'user'} ·{' '}
                             {timeAgo(post.created_at)}
                           </Text>
                         </View>
@@ -1076,6 +1131,31 @@ export default function PublicHub() {
                             >
                               {post.commentsCount}
                             </Text>
+                          </Pressable>
+
+                          <Pressable
+                            onPress={() => void handleToggleSave(post)}
+                            disabled={savingPostId === post.id}
+                            style={styles.utilityButton}
+                            accessibilityLabel={
+                              savedPostIds.has(post.id)
+                                ? 'Unsave post'
+                                : 'Save post'
+                            }
+                          >
+                            <Ionicons
+                              name={
+                                savedPostIds.has(post.id)
+                                  ? 'bookmark'
+                                  : 'bookmark-outline'
+                              }
+                              size={18}
+                              color={
+                                savedPostIds.has(post.id)
+                                  ? accent
+                                  : colors.muted
+                              }
+                            />
                           </Pressable>
 
                           <Pressable
