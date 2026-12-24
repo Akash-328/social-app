@@ -64,10 +64,10 @@ export const REALMS: Realm[] = [
     id: 'heavenly-realm',
     name: 'Heavenly Realm',
     minXp: 12000,
-    color: '#FFE5A0',
-    glowColor: 'rgba(193, 139, 66, 0.58)',
-    backgroundColor: 'rgba(193, 139, 66, 0.16)',
-    borderColor: 'rgba(255, 229, 160, 0.85)',
+    color: '#B42318',
+    glowColor: 'rgba(180, 35, 24, 0.48)',
+    backgroundColor: 'rgba(180, 35, 24, 0.12)',
+    borderColor: 'rgba(180, 35, 24, 0.65)',
     symbol: '\u273A',
   },
 ];
@@ -91,7 +91,7 @@ export function getRealmTextColor(
   if (scheme === 'light') {
     return LIGHT_TEXT_COLORS[realm.id] ?? realm.color;
   }
-  return realm.color;
+  return realm.id === 'heavenly-realm' ? '#F87171' : realm.color;
 }
 
 export type RealmProgress = {
