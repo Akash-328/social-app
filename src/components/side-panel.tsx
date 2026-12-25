@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Animated, Dimensions, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -17,9 +18,11 @@ const THEME_OPTIONS: { value: 'system' | 'light' | 'dark'; label: string }[] = [
 ];
 
 export function SidePanel({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+  const router = useRouter();
   const { colors, preference, setPreference } = useTheme();
   const { session } = useAuth();
   const [loggingOut, setLoggingOut] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
   const translateX = useRef(new Animated.Value(-PANEL_WIDTH)).current;
   const [mounted, setMounted] = useState(visible);
 
@@ -33,6 +36,26 @@ export function SidePanel({ visible, onClose }: { visible: boolean; onClose: () 
       if (!visible) setMounted(false);
     });
   }, [visible, translateX]);
+
+  useEffect(() => {
+    if (!visible || !session?.user.id) return;
+    let active = true;
+
+    const loadUnread = async () => {
+      const { count } = await supabase
+        .from('public_notifications')
+        .select('id', { count: 'exact', head: true })
+        .is('read_at', null);
+
+      if (active) setUnreadCount(count ?? 0);
+    };
+
+    void loadUnread();
+
+    return () => {
+      active = false;
+    };
+  }, [visible, session?.user.id]);
 
   async function handleSignOut() {
     setLoggingOut(true);
@@ -64,6 +87,28 @@ export function SidePanel({ visible, onClose }: { visible: boolean; onClose: () 
           </View>
           <Text style={[styles.heading, { color: colors.ink }]}>Account</Text>
           <Text style={[styles.email, { color: colors.muted }]}>{session?.user.email}</Text>
+
+          <Text style={[styles.sectionLabel, { color: colors.muted }]}>Activity</Text>
+          <Pressable
+            style={styles.notificationRow}
+            onPress={() => {
+              onClose();
+              router.push('/public-notifications' as never);
+            }}
+            hitSlop={8}
+          >
+            <Ionicons name="notifications-outline" size={20} color={colors.public} />
+            <Text style={[styles.notificationText, { color: colors.ink }]}>
+              Public notifications
+            </Text>
+            {unreadCount > 0 ? (
+              <View style={[styles.badge, { backgroundColor: colors.public }]}>
+                <Text style={styles.badgeText}>
+                  {unreadCount > 99 ? '99+' : unreadCount}
+                </Text>
+              </View>
+            ) : null}
+          </Pressable>
 
           <Text style={[styles.sectionLabel, { color: colors.muted }]}>Appearance</Text>
           <View style={styles.themeRow}>
@@ -122,6 +167,24 @@ const styles = StyleSheet.create({
   },
   content: { flex: 1, padding: spacing.large, gap: 12 },
   topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  notificationRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+  },
+  notificationText: { fontSize: 15, fontWeight: '600', flex: 1 },
+  badge: {
+    minWidth: 22,
+    height: 22,
+    borderRadius: 11,
+    paddingHorizontal: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  badgeText: { color: '#FFFFFF', fontSize: 11, fontWeight: '800' },
   signOutRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8 },
   signOutText: { fontSize: 16, fontWeight: '600' },
   heading: { fontSize: 20, fontWeight: '700' },

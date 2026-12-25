@@ -1,4 +1,3 @@
-
 import { useEffect } from 'react';
 import { Platform } from 'react-native';
 import Constants from 'expo-constants';
@@ -30,13 +29,21 @@ export function PushNotificationRegistrar() {
 
     async function registerDevice() {
       try {
-        // Android requires a notification channel.
+        // Android notification channels — 'messages' stays untouched.
         if (Platform.OS === 'android') {
           await Notifications.setNotificationChannelAsync('messages', {
             name: 'Messages',
             importance: Notifications.AndroidImportance.MAX,
             vibrationPattern: [0, 250, 250, 250],
             lightColor: '#208AEF',
+          });
+
+          await Notifications.setNotificationChannelAsync('public', {
+            name: 'Public activity',
+            importance: Notifications.AndroidImportance.HIGH,
+            vibrationPattern: [0, 200, 150, 200],
+            lightColor: '#2B5FA6',
+            sound: 'default',
           });
         }
 
