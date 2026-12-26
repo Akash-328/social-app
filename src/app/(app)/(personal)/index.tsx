@@ -25,7 +25,6 @@ import {
   TextButton,
   Title,
 } from '../../../components/basics';
-import { sendFriendRequest } from '../../../lib/friends';
 import { useIncomingRequestCount } from '../../../lib/friend-requests';
 import { identityFor, useIdentities } from '../../../lib/identities';
 import {
@@ -508,28 +507,7 @@ function ChatsPage({
 
 function SearchPage() {
   const { colors } = useTheme();
-  const [searchUsername, setSearchUsername] = useState('');
-  const [searchError, setSearchError] = useState<string | null>(null);
-  const [searching, setSearching] = useState(false);
-  const [sent, setSent] = useState(false);
-
-  async function handleAddFriend() {
-    if (!searchUsername.trim()) return;
-    setSearchError(null);
-    setSent(false);
-    setSearching(true);
-    try {
-      const { error } = await sendFriendRequest(searchUsername);
-      if (error) {
-        setSearchError(error);
-        return;
-      }
-      setSent(true);
-      setSearchUsername('');
-    } finally {
-      setSearching(false);
-    }
-  }
+  const router = useRouter();
 
   return (
     <View style={styles.page}>
@@ -538,21 +516,8 @@ function SearchPage() {
         <Title>Search</Title>
       </View>
       <ScrollView contentContainerStyle={styles.searchContent} showsVerticalScrollIndicator={false}>
-        <Body muted>Find a friend by their exact username and send a request.</Body>
-        <View style={styles.form}>
-          <Field
-            label="Username"
-            value={searchUsername}
-            onChangeText={(text) => {
-              setSearchUsername(text);
-              setSent(false);
-            }}
-            editable={!searching}
-          />
-          <ErrorMessage message={searchError} />
-          {sent && <Body muted>Request sent.</Body>}
-          <Button title="Send request" onPress={handleAddFriend} loading={searching} disabled={!searchUsername.trim()} />
-        </View>
+        <Body muted>Find people by username and send a friend request.</Body>
+        <Button title="Add friend" onPress={() => router.push('/add-friend')} />
       </ScrollView>
     </View>
   );
