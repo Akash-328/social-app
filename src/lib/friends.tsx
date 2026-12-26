@@ -72,3 +72,18 @@ export async function unblock(blockedIdentityId: string): Promise<{ error: strin
   const { error } = await supabase.rpc('unblock_identity', { p_blocked_identity_id: blockedIdentityId });
   return { error: error ? friendlyError(error, 'Could not remove that block.') : null };
 }
+
+export type SearchResult = {
+  identity_id: string;
+  username: string;
+  display_name: string;
+  avatar_url: string | null;
+  relation: 'none' | 'outgoing' | 'incoming' | 'friends';
+  friendship_id: string | null;
+};
+
+export async function searchPeople(query: string): Promise<SearchResult[]> {
+  const { data, error } = await supabase.rpc('search_personal_people', { p_query: query });
+  if (error) throw error;
+  return (data ?? []) as SearchResult[];
+}
