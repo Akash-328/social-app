@@ -39,6 +39,7 @@ import {
   type PinnedMessage,
 } from '../../../lib/messaging';
 import { usePeerPresence } from '../../../lib/presence';
+import { useTyping } from '../../../lib/typing';
 import { statusFor, useMarkRead, useReceipts, type MessageStatus } from '../../../lib/receipts';
 import {
   createSignedUrls,
@@ -657,6 +658,15 @@ export default function Conversation() {
   const menuIsMine = menuMessage ? menuMessage.sender_identity_id === myIdentityId : false;
   const canSend = Boolean(draft.trim()) && !sending;
   const showPeerBanner = peer !== null && !isGroup && (peer.relation !== 'friends' || peer.blockedByMe);
+  const me = identityFor(identities, 'personal');
+  const typingLabel = useTyping({
+    conversationId: id,
+    myIdentityId,
+    myName: me?.display_name || me?.username || 'Someone',
+    draft,
+    isGroup,
+    enabled: !showPeerBanner,
+  });
 
   return (
     <SafeAreaView style={styles.screen}>
@@ -685,12 +695,12 @@ export default function Conversation() {
                   <Text style={styles.headerTitle} numberOfLines={1}>
                     {title}
                   </Text>
-                  {!isGroup && presence ? (
+                  {typingLabel || (!isGroup && presence) ? (
                     <Text style={styles.headerSubtitle} numberOfLines={1}>
-                      {presence}
+                      {typingLabel ?? presence}
                     </Text>
                   ) : null}
-                  {isGroup && (
+                  {isGroup && !typingLabel && (
                     <Text style={styles.headerSubtitle} numberOfLines={1}>
                       {conversation?.participant_count} members
                     </Text>
