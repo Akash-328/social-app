@@ -38,6 +38,7 @@ import {
   type Message,
   type PinnedMessage,
 } from '../../../lib/messaging';
+import { usePeerPresence } from '../../../lib/presence';
 import { statusFor, useMarkRead, useReceipts, type MessageStatus } from '../../../lib/receipts';
 import {
   createSignedUrls,
@@ -623,6 +624,7 @@ export default function Conversation() {
   );
 
   const receipts = useReceipts(id, myIdentityId);
+  const presence = usePeerPresence(id);
   const latestIncomingId = listData.find((m) => m.sender_identity_id !== myIdentityId)?.id;
   useMarkRead(id, myIdentityId ? latestIncomingId : undefined);
 
@@ -683,6 +685,11 @@ export default function Conversation() {
                   <Text style={styles.headerTitle} numberOfLines={1}>
                     {title}
                   </Text>
+                  {!isGroup && presence ? (
+                    <Text style={styles.headerSubtitle} numberOfLines={1}>
+                      {presence}
+                    </Text>
+                  ) : null}
                   {isGroup && (
                     <Text style={styles.headerSubtitle} numberOfLines={1}>
                       {conversation?.participant_count} members

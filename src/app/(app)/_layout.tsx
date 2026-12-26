@@ -5,6 +5,7 @@ import { useState } from 'react';
 
 import { OpenMenuContext } from '../../components/menu';
 import { useDeliveryReceipts } from '../../lib/receipts';
+import { usePresenceHeartbeat } from '../../lib/presence';
 import { SidePanel } from '../../components/side-panel';
 import { useTheme } from '../../theme';
 
@@ -16,6 +17,7 @@ export default function AppTabs() {
   const { colors } = useTheme();
   const [panelOpen, setPanelOpen] = useState(false);
   useDeliveryReceipts();
+  usePresenceHeartbeat();
 
   const segments = useSegments() as string[];
   const inChat = segments.includes('conversation');

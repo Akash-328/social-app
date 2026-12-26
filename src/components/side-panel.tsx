@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Animated, Dimensions, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Dimensions, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAuth } from '../lib/auth';
@@ -23,6 +23,8 @@ export function SidePanel({ visible, onClose }: { visible: boolean; onClose: () 
   const { session } = useAuth();
   const [loggingOut, setLoggingOut] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
+  // null until loaded, so the switch never shows a wrong value.
+  const [showLastSeen, setShowLastSeen] = useState<boolean | null>(null);
   const translateX = useRef(new Animated.Value(-PANEL_WIDTH)).current;
   const [mounted, setMounted] = useState(visible);
 
@@ -56,6 +58,23 @@ export function SidePanel({ visible, onClose }: { visible: boolean; onClose: () 
       active = false;
     };
   }, [visible, session?.user.id]);
+
+  useEffect(() => {
+    if (!visible) return;
+    let active = true;
+    void supabase.rpc('get_presence_hidden').then(({ data, error }) => {
+      if (active && !error) setShowLastSeen(!data);
+    });
+    return () => {
+      active = false;
+    };
+  }, [visible, session?.user.id]);
+
+  async function handleToggleLastSeen(show: boolean) {
+    setShowLastSeen(show);
+    const { error } = await supabase.rpc('set_presence_hidden', { p_hidden: !show });
+    if (error) setShowLastSeen(!show);
+  }
 
   async function handleSignOut() {
     setLoggingOut(true);
@@ -132,6 +151,21 @@ export function SidePanel({ visible, onClose }: { visible: boolean; onClose: () 
               );
             })}
           </View>
+
+          <Text style={[styles.sectionLabel, { color: colors.muted }]}>Privacy</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <Text style={{ flex: 1, color: colors.ink, fontSize: 15, fontWeight: '600' }}>
+              Show online and last seen
+            </Text>
+            <Switch
+              value={showLastSeen ?? true}
+              disabled={showLastSeen === null}
+              onValueChange={(value) => void handleToggleLastSeen(value)}
+            />
+          </View>
+          <Text style={{ color: colors.muted, fontSize: 13 }}>
+            When off, you can’t see other people’s either.
+          </Text>
 
           <View style={styles.spacer} />
 
