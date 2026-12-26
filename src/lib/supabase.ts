@@ -51,12 +51,14 @@ class SecureSessionStore {
     const count = Number(countText);
     if (!Number.isInteger(count) || count < 1) return null;
 
-    const parts: string[] = [];
-    for (let i = 0; i < count; i++) {
-      const part = await SecureStore.getItemAsync(this.pieceKey(key, i));
-      if (part === null) return null; // a piece is missing: treat as signed out
-      parts.push(part);
-    }
+    // Read pieces in parallel; Promise.all preserves index order in its result array.
+    const parts = await Promise.all(
+      Array.from({ length: count }, (_, i) =>
+        SecureStore.getItemAsync(this.pieceKey(key, i))
+      )
+    );
+
+    if (parts.some((part) => part === null)) return null;
     return parts.join('');
   }
 
