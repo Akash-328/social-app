@@ -37,6 +37,7 @@ import {
 } from '../../../lib/messaging';
 import { createAvatarSignedUrls } from '../../../lib/profile';
 import { createStatus, fetchVisibleStatuses, type Status } from '../../../lib/status';
+import { useUnreadCounts } from '../../../lib/unread';
 import { useTheme } from '../../../theme';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -275,6 +276,7 @@ function ChatsPage({
   const requestCount = useIncomingRequestCount();
   const { identities } = useIdentities();
   const myIdentity = identityFor(identities, 'personal');
+  const unread = useUnreadCounts(myIdentity?.id);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const { urls: photoUrls, ensure: ensureAvatars } = useAvatarUrlCache();
   const [loading, setLoading] = useState(true);
@@ -426,7 +428,7 @@ function ChatsPage({
         {loading ? (
           <ActivityIndicator color={colors.ink} />
         ) : conversations.length === 0 ? (
-          <Body muted>No chats yet. Swipe left to find a friend, or tap + to start one.</Body>
+          <Body muted>No chats yet. Tap the people icon to add a friend, or the chat button to start one.</Body>
         ) : (
           conversations.map((conversation) => (
             <Pressable
@@ -446,9 +448,31 @@ function ChatsPage({
                   {conversation.last_message_body ?? 'Say hello'}
                 </Text>
               </View>
-              <Text style={[styles.chatTime, { color: colors.muted }]}>
-                {timeAgo(conversation.last_message_at)}
-              </Text>
+              <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                <Text
+                  style={[
+                    styles.chatTime,
+                    { color: unread[conversation.conversation_id] ? colors.personal : colors.muted },
+                  ]}>
+                  {timeAgo(conversation.last_message_at)}
+                </Text>
+                {unread[conversation.conversation_id] ? (
+                  <View
+                    style={{
+                      minWidth: 20,
+                      height: 20,
+                      borderRadius: 10,
+                      paddingHorizontal: 6,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      backgroundColor: colors.personal,
+                    }}>
+                    <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700' }}>
+                      {unread[conversation.conversation_id] > 99 ? '99+' : unread[conversation.conversation_id]}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
             </Pressable>
           ))
         )}
