@@ -31,6 +31,7 @@ import {
   unblock,
   type FriendEntry,
 } from '../../../lib/friends';
+import { useFriendshipChanges } from '../../../lib/friend-requests';
 import { startOrGetConversation } from '../../../lib/messaging';
 import { createAvatarSignedUrls } from '../../../lib/profile';
 import { useTheme } from '../../../theme';
@@ -152,6 +153,9 @@ export default function Friends() {
       void load();
     }, [load])
   );
+
+  // Update the lists live when a request arrives or is answered.
+  useFriendshipChanges(() => void load(false));
 
   async function openChatWith(usernameToOpen: string) {
     const key = usernameToOpen.trim().toLowerCase();

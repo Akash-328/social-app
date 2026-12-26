@@ -26,6 +26,7 @@ import {
   Title,
 } from '../../../components/basics';
 import { sendFriendRequest } from '../../../lib/friends';
+import { useIncomingRequestCount } from '../../../lib/friend-requests';
 import { identityFor, useIdentities } from '../../../lib/identities';
 import {
   createGroupConversation,
@@ -271,6 +272,7 @@ function ChatsPage({
 }) {
   const { colors } = useTheme();
   const router = useRouter();
+  const requestCount = useIncomingRequestCount();
   const { identities } = useIdentities();
   const myIdentity = identityFor(identities, 'personal');
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
@@ -388,6 +390,25 @@ function ChatsPage({
           </Pressable>
           <Pressable onPress={onOpenFriends} hitSlop={10} style={styles.headerIconButton}>
             <Ionicons name="people-outline" size={24} color={colors.ink} />
+            {requestCount > 0 ? (
+              <View
+                style={{
+                  position: 'absolute',
+                  top: -4,
+                  right: -6,
+                  minWidth: 17,
+                  height: 17,
+                  borderRadius: 9,
+                  paddingHorizontal: 4,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  backgroundColor: colors.error,
+                }}>
+                <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700' }}>
+                  {requestCount > 9 ? '9+' : requestCount}
+                </Text>
+              </View>
+            ) : null}
           </Pressable>
         </View>
       </View>
