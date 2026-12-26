@@ -27,7 +27,6 @@ import {
 import { identityFor, useIdentities } from '../../../lib/identities';
 import {
   deleteMessageForEveryone,
-  fetchConversations,
   fetchMessages,
   fetchPinnedMessages,
   hideMessageForMe,
@@ -302,19 +301,27 @@ export default function Conversation() {
 
     let active = true;
 
-    // Clear the previous chat's header while the new one loads.
+    // Reset previous chat state so bubbles never flash when switching chats.
+    setLoading(true);
+    setMessages([]);
     setHeaderReady(false);
     setConversation(null);
     setHeaderPhotoUrl(null);
     setPeer(null);
 
-    // Load the chat name and avatar independently of the messages.
+    // Load only this chat's summary row instead of all conversations.
     void (async () => {
       try {
-        const conversations = await fetchConversations();
+        const { data, error: summaryError } = await supabase
+          .from('my_conversations_v2')
+          .select('*')
+          .eq('conversation_id', id)
+          .maybeSingle();
+
+        if (summaryError) throw summaryError;
         if (!active) return;
 
-        const found = conversations.find((c) => c.conversation_id === id) ?? null;
+        const found = (data as ConversationSummary | null) ?? null;
         setConversation(found);
 
         if (found?.other_avatar_url) {
@@ -483,6 +490,11 @@ export default function Conversation() {
     }
   }
 
+  const renderSeparator = useCallback(
+    () => <View style={styles.separator} />,
+    [styles]
+  );
+
   const renderItem = useCallback(
     ({ item }: { item: Message }) => {
       const deleted = Boolean(item.deleted_at);
@@ -629,7 +641,7 @@ export default function Conversation() {
             renderItem={renderItem}
             extraData={highlightedId}
             contentContainerStyle={styles.messages}
-            ItemSeparatorComponent={() => <View style={styles.separator} />}
+            ItemSeparatorComponent={renderSeparator}
             ListHeaderComponent={
               sendingPhoto ? (
                 <View style={[styles.bubble, styles.bubbleMine, styles.bubblePhoto, styles.photoPlaceholder]}>
@@ -642,7 +654,7 @@ export default function Conversation() {
             initialNumToRender={20}
             maxToRenderPerBatch={12}
             windowSize={9}
-            removeClippedSubviews={Platform.OS === 'android'}
+            removeClippedSubviews={false}
             onScrollToIndexFailed={({ index, averageItemLength }) => {
               listRef.current?.scrollToOffset({ offset: index * averageItemLength, animated: true });
               setTimeout(() => {
