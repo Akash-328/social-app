@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ScrollView,
   ActivityIndicator,
   Alert,
   FlatList,
@@ -39,6 +40,7 @@ import {
   type PinnedMessage,
 } from '../../../lib/messaging';
 import { usePeerPresence } from '../../../lib/presence';
+import { MORE_REACTIONS, QUICK_REACTIONS, useReactions } from '../../../lib/reactions';
 import { useTyping } from '../../../lib/typing';
 import { statusFor, useMarkRead, useReceipts, type MessageStatus } from '../../../lib/receipts';
 import {
@@ -114,6 +116,7 @@ type BubbleProps = {
   onOpenMenu: (message: Message) => void;
   onOpenPhoto: (url: string) => void;
   status?: MessageStatus;
+  reactions?: string;
 };
 
 const MessageBubble = memo(function MessageBubble({
@@ -126,6 +129,7 @@ const MessageBubble = memo(function MessageBubble({
   onOpenMenu,
   onOpenPhoto,
   status,
+  reactions,
 }: BubbleProps) {
   const deleted = Boolean(message.deleted_at);
 
@@ -172,6 +176,11 @@ const MessageBubble = memo(function MessageBubble({
           />
         ) : null}
       </Text>
+      {reactions ? (
+        <View style={styles.reactionPill}>
+          <Text style={styles.reactionPillText}>{reactions}</Text>
+        </View>
+      ) : null}
     </Pressable>
   );
 });
@@ -629,6 +638,20 @@ export default function Conversation() {
   const latestIncomingId = listData.find((m) => m.sender_identity_id !== myIdentityId)?.id;
   useMarkRead(id, myIdentityId ? latestIncomingId : undefined);
 
+  const { summaries, mine: myReactions, react } = useReactions(id, myIdentityId);
+  const [showAllEmoji, setShowAllEmoji] = useState(false);
+  useEffect(() => {
+    if (!menuMessage) setShowAllEmoji(false);
+  }, [menuMessage]);
+
+  async function chooseReaction(emoji: string) {
+    if (!menuMessage) return;
+    const messageId = menuMessage.id;
+    setMenuMessage(null);
+    const failure = await react(messageId, emoji);
+    if (failure) setError(failure);
+  }
+
   const renderItem = useCallback(
     ({ item }: { item: Message }) => {
       const deleted = Boolean(item.deleted_at);
@@ -643,6 +666,7 @@ export default function Conversation() {
           styles={styles}
           onOpenMenu={openMenu}
           onOpenPhoto={openPhoto}
+          reactions={deleted ? undefined : summaries.get(item.id)}
           status={
             item.sender_identity_id === myIdentityId && !deleted
               ? statusFor(item.created_at, receipts)
@@ -651,7 +675,7 @@ export default function Conversation() {
         />
       );
     },
-    [messagesById, myIdentityId, photoUrls, highlightedId, styles, openMenu, openPhoto, receipts]
+    [messagesById, myIdentityId, photoUrls, highlightedId, styles, openMenu, openPhoto, receipts, summaries]
   );
 
   const menuIsPinned = menuMessage ? pinned.some((p) => p.message_id === menuMessage.id) : false;
@@ -873,6 +897,41 @@ export default function Conversation() {
         <View style={styles.menuBackdrop}>
           <Pressable style={styles.menuBackdropTap} onPress={() => setMenuMessage(null)} />
           <View style={styles.menuSheet}>
+            {menuMessage && !menuMessage.deleted_at ? (
+              <View>
+                <View style={styles.reactionRow}>
+                  {[...QUICK_REACTIONS, '+'].map((emoji) => (
+                    <Pressable
+                      key={emoji}
+                      accessibilityLabel={emoji === '+' ? 'More reactions' : `React ${emoji}`}
+                      onPress={() =>
+                        emoji === '+' ? setShowAllEmoji((open) => !open) : void chooseReaction(emoji)
+                      }
+                      style={[
+                        styles.reactionChoice,
+                        myReactions.get(menuMessage.id) === emoji && styles.reactionChosen,
+                      ]}>
+                      <Text style={styles.reactionEmoji}>{emoji}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+                {showAllEmoji ? (
+                  <ScrollView style={{ maxHeight: 180 }} contentContainerStyle={styles.reactionGrid}>
+                    {MORE_REACTIONS.map((emoji) => (
+                      <Pressable
+                        key={emoji}
+                        onPress={() => void chooseReaction(emoji)}
+                        style={[
+                          styles.reactionChoice,
+                          myReactions.get(menuMessage.id) === emoji && styles.reactionChosen,
+                        ]}>
+                        <Text style={styles.reactionEmoji}>{emoji}</Text>
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+                ) : null}
+              </View>
+            ) : null}
             <Pressable
               style={styles.menuItem}
               onPress={() => {
@@ -1109,6 +1168,22 @@ function createStyles(colors: Palette) {
       paddingVertical: 15,
       paddingHorizontal: 24,
     },
+    reactionRow: { flexDirection: 'row', justifyContent: 'space-around', paddingVertical: 6 },
+    reactionGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center' },
+    reactionChoice: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+    reactionChosen: { backgroundColor: colors.border },
+    reactionEmoji: { fontSize: 26, color: colors.ink },
+    reactionPill: {
+      alignSelf: 'flex-start',
+      marginTop: 4,
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+      borderRadius: 12,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    reactionPillText: { fontSize: 14, color: colors.ink },
     menuItemText: { fontSize: 16, color: colors.ink },
     menuItemDestructive: { color: '#d32f2f' },
     profileScreen: { flex: 1, backgroundColor: colors.background },
