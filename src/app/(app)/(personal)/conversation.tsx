@@ -38,6 +38,7 @@ import {
   type Message,
   type PinnedMessage,
 } from '../../../lib/messaging';
+import { statusFor, useMarkRead, useReceipts, type MessageStatus } from '../../../lib/receipts';
 import {
   createSignedUrls,
   fetchAttachmentsForMessages,
@@ -110,6 +111,7 @@ type BubbleProps = {
   styles: ChatStyles;
   onOpenMenu: (message: Message) => void;
   onOpenPhoto: (url: string) => void;
+  status?: MessageStatus;
 };
 
 const MessageBubble = memo(function MessageBubble({
@@ -121,6 +123,7 @@ const MessageBubble = memo(function MessageBubble({
   styles,
   onOpenMenu,
   onOpenPhoto,
+  status,
 }: BubbleProps) {
   const deleted = Boolean(message.deleted_at);
 
@@ -157,6 +160,15 @@ const MessageBubble = memo(function MessageBubble({
       )}
       <Text style={[styles.bubbleTime, mine ? styles.bubbleTimeMine : styles.bubbleTimeTheirs]}>
         {formatBubbleTime(message.created_at)}
+        {status ? ' ' : ''}
+        {status ? (
+          <Ionicons
+            name={status === 'sent' ? 'checkmark' : 'checkmark-done'}
+            size={14}
+            color={status === 'read' ? '#6FE3FF' : '#ffffffb3'}
+            accessibilityLabel={status === 'read' ? 'Seen' : status}
+          />
+        ) : null}
       </Text>
     </Pressable>
   );
@@ -610,6 +622,10 @@ export default function Conversation() {
     [styles]
   );
 
+  const receipts = useReceipts(id, myIdentityId);
+  const latestIncomingId = listData.find((m) => m.sender_identity_id !== myIdentityId)?.id;
+  useMarkRead(id, myIdentityId ? latestIncomingId : undefined);
+
   const renderItem = useCallback(
     ({ item }: { item: Message }) => {
       const deleted = Boolean(item.deleted_at);
@@ -624,10 +640,15 @@ export default function Conversation() {
           styles={styles}
           onOpenMenu={openMenu}
           onOpenPhoto={openPhoto}
+          status={
+            item.sender_identity_id === myIdentityId && !deleted
+              ? statusFor(item.created_at, receipts)
+              : undefined
+          }
         />
       );
     },
-    [messagesById, myIdentityId, photoUrls, highlightedId, styles, openMenu, openPhoto]
+    [messagesById, myIdentityId, photoUrls, highlightedId, styles, openMenu, openPhoto, receipts]
   );
 
   const menuIsPinned = menuMessage ? pinned.some((p) => p.message_id === menuMessage.id) : false;

@@ -4,6 +4,7 @@ import { Tabs, useSegments } from 'expo-router';
 import { useState } from 'react';
 
 import { OpenMenuContext } from '../../components/menu';
+import { useDeliveryReceipts } from '../../lib/receipts';
 import { SidePanel } from '../../components/side-panel';
 import { useTheme } from '../../theme';
 
@@ -14,6 +15,7 @@ export const unstable_settings = {
 export default function AppTabs() {
   const { colors } = useTheme();
   const [panelOpen, setPanelOpen] = useState(false);
+  useDeliveryReceipts();
 
   const segments = useSegments() as string[];
   const inChat = segments.includes('conversation');
