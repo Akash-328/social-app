@@ -107,7 +107,6 @@ type BubbleProps = {
   onOpenPhoto: (url: string) => void;
 };
 
-// Memoized so a bubble only redraws when its own data changes.
 const MessageBubble = memo(function MessageBubble({
   message,
   mine,
@@ -158,6 +157,37 @@ const MessageBubble = memo(function MessageBubble({
   );
 });
 
+const INITIAL_MESSAGE_PAGE = 40;
+const OLDER_MESSAGE_PAGE = 30;
+
+async function fetchRecentMessages(conversationId: string): Promise<Message[]> {
+  const { data, error } = await supabase
+    .from('messages_for_me')
+    .select('*')
+    .eq('conversation_id', conversationId)
+    .order('created_at', { ascending: false })
+    .limit(INITIAL_MESSAGE_PAGE);
+
+  if (error) throw error;
+  return ((data ?? []) as Message[]).reverse();
+}
+
+async function fetchOlderMessagesPage(
+  conversationId: string,
+  beforeIso: string
+): Promise<Message[]> {
+  const { data, error } = await supabase
+    .from('messages_for_me')
+    .select('*')
+    .eq('conversation_id', conversationId)
+    .lt('created_at', beforeIso)
+    .order('created_at', { ascending: false })
+    .limit(OLDER_MESSAGE_PAGE);
+
+  if (error) throw error;
+  return ((data ?? []) as Message[]).reverse();
+}
+
 export default function Conversation() {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -183,6 +213,11 @@ export default function Conversation() {
   const [saving, setSaving] = useState(false);
   const [replyingTo, setReplyingTo] = useState<Message | null>(null);
   const [pinned, setPinned] = useState<PinnedMessage[]>([]);
+  const [pinnedBodies, setPinnedBodies] = useState<Record<string, string>>({});
+  const [hasMoreMessages, setHasMoreMessages] = useState(true);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const loadingOlderRef = useRef(false);
+  const [pendingJumpId, setPendingJumpId] = useState<string | null>(null);
   const [menuMessage, setMenuMessage] = useState<Message | null>(null);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
 
@@ -215,13 +250,28 @@ export default function Conversation() {
   async function loadPinned() {
     if (!id) return;
     try {
-      setPinned(await fetchPinnedMessages(id));
+      const rows = await fetchPinnedMessages(id);
+      setPinned(rows);
+      const ids = rows.map((pin) => pin.message_id);
+      if (ids.length === 0) {
+        setPinnedBodies({});
+        return;
+      }
+
+      const { data, error: bodyError } = await supabase
+        .from('messages_for_me')
+        .select('id, body')
+        .in('id', ids);
+
+      if (bodyError) throw bodyError;
+      setPinnedBodies(
+        Object.fromEntries((data ?? []).map((row) => [row.id, row.body]))
+      );
     } catch (pinError) {
       console.warn('Could not load pinned messages:', pinError);
     }
   }
 
-  // Who is on the other side of a one-to-one chat, and are we friends?
   async function loadPeer() {
     if (!id) return;
     try {
@@ -278,11 +328,10 @@ export default function Conversation() {
     );
   }
 
-  // Adds any messages the screen is missing, without touching the ones it has.
   async function addMissingMessages() {
     if (!id) return;
     try {
-      const fetched = await fetchMessages(id);
+      const fetched = await fetchRecentMessages(id);
       setMessages((current) => {
         const known = new Set(current.map((m) => m.id));
         const missing = fetched.filter((m) => !known.has(m.id));
@@ -296,20 +345,52 @@ export default function Conversation() {
     }
   }
 
+  async function loadOlderMessages() {
+    if (!id || loadingOlderRef.current || !hasMoreMessages || messages.length === 0) return;
+
+    const oldest = messages[0];
+    loadingOlderRef.current = true;
+    setLoadingOlder(true);
+
+    try {
+      const older = await fetchOlderMessagesPage(id, oldest.created_at);
+      setHasMoreMessages(older.length === OLDER_MESSAGE_PAGE);
+
+      if (older.length > 0) {
+        setMessages((current) => {
+          const known = new Set(current.map((m) => m.id));
+          const fresh = older.filter((m) => !known.has(m.id));
+          return fresh.length > 0 ? [...fresh, ...current] : current;
+        });
+        void loadPhotosFor(older.map((m) => m.id));
+      }
+    } catch (olderError) {
+      console.warn('Could not load older messages:', olderError);
+    } finally {
+      loadingOlderRef.current = false;
+      setLoadingOlder(false);
+    }
+  }
+
   useEffect(() => {
     if (!id) return;
 
     let active = true;
 
-    // Reset previous chat state so bubbles never flash when switching chats.
     setLoading(true);
     setMessages([]);
+    setPhotoUrls(new Map());
+    photoUrlsRef.current = new Map();
+    setPinned([]);
+    setPinnedBodies({});
+    setHasMoreMessages(true);
+    loadingOlderRef.current = false;
+    setLoadingOlder(false);
     setHeaderReady(false);
     setConversation(null);
     setHeaderPhotoUrl(null);
     setPeer(null);
 
-    // Load only this chat's summary row instead of all conversations.
     void (async () => {
       try {
         const { data, error: summaryError } = await supabase
@@ -338,13 +419,13 @@ export default function Conversation() {
       }
     })();
 
-    // Messages load independently; they do not wait for the header.
     (async () => {
       try {
-        const loadedMessages = await fetchMessages(id);
+        const loadedMessages = await fetchRecentMessages(id);
         if (!active) return;
 
         setMessages(loadedMessages);
+        setHasMoreMessages(loadedMessages.length === INITIAL_MESSAGE_PAGE);
         setLoading(false);
 
         void loadPhotosFor(loadedMessages.map((m) => m.id));
@@ -375,20 +456,47 @@ export default function Conversation() {
     };
   }, [id]);
 
-  // The list is flipped, so index 0 is the newest message and sits at the bottom.
   const listData = useMemo(() => [...messages].reverse(), [messages]);
   const messagesById = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
 
-  function jumpToMessage(messageId: string) {
-    const index = listData.findIndex((m) => m.id === messageId);
+  async function jumpToMessage(messageId: string) {
+    if (!listData.some((m) => m.id === messageId) && id) {
+      try {
+        const all = await fetchMessages(id);
+        setMessages((current) => {
+          const known = new Set(current.map((m) => m.id));
+          const missing = all.filter((m) => !known.has(m.id));
+          return missing.length > 0 ? [...current, ...missing].sort(
+            (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+          ) : current;
+        });
+        setHasMoreMessages(false);
+      } catch (jumpError) {
+        setError(jumpError instanceof Error ? jumpError.message : 'Could not load that message.');
+        return;
+      }
+    }
+
+    setPendingJumpId(messageId);
+  }
+
+  useEffect(() => {
+    if (!pendingJumpId) return;
+    const index = listData.findIndex((m) => m.id === pendingJumpId);
     if (index === -1) {
+      setPendingJumpId(null);
       setError('That message is not available.');
       return;
     }
+
     listRef.current?.scrollToIndex({ index, viewPosition: 0.5, animated: true });
-    setHighlightedId(messageId);
-    setTimeout(() => setHighlightedId((current) => (current === messageId ? null : current)), 1800);
-  }
+    setHighlightedId(pendingJumpId);
+    setPendingJumpId(null);
+    setTimeout(
+      () => setHighlightedId((current) => (current === pendingJumpId ? null : current)),
+      1800
+    );
+  }, [pendingJumpId, listData]);
 
   const openMenu = useCallback((message: Message) => {
     if (message.deleted_at) return;
@@ -442,7 +550,6 @@ export default function Conversation() {
 
     const replyTarget = replyingTo;
 
-    // Clear the box right away so sending feels instant.
     setError(null);
     setDraft('');
     setReplyingTo(null);
@@ -451,13 +558,11 @@ export default function Conversation() {
     try {
       const { error: sendError } = await sendMessage(id, text, replyTarget?.id);
       if (sendError) {
-        // Put the text back so nothing is lost.
         setError(sendError);
         setDraft(text);
         setReplyingTo(replyTarget);
         return;
       }
-      // Show the new message now, without waiting for the live connection.
       await addMissingMessages();
       listRef.current?.scrollToOffset({ offset: 0, animated: true });
     } finally {
@@ -614,10 +719,10 @@ export default function Conversation() {
             {pinned.map((pin) => {
               const pinnedMessage = messagesById.get(pin.message_id);
               return (
-                <Pressable key={pin.message_id} onPress={() => jumpToMessage(pin.message_id)} style={styles.pinnedRow}>
+                <Pressable key={pin.message_id} onPress={() => void jumpToMessage(pin.message_id)} style={styles.pinnedRow}>
                   <Ionicons name="pin" size={14} color={colors.personal} />
                   <Text style={styles.pinnedText} numberOfLines={1}>
-                    {pinnedMessage?.body ?? 'Pinned message'}
+                    {pinnedMessage?.body ?? pinnedBodies[pin.message_id] ?? 'Pinned message'}
                   </Text>
                 </Pressable>
               );
@@ -642,6 +747,13 @@ export default function Conversation() {
             extraData={highlightedId}
             contentContainerStyle={styles.messages}
             ItemSeparatorComponent={renderSeparator}
+            onEndReached={() => void loadOlderMessages()}
+            onEndReachedThreshold={0.25}
+            ListFooterComponent={
+              loadingOlder ? (
+                <ActivityIndicator size="small" color={colors.muted} style={styles.olderLoader} />
+              ) : undefined
+            }
             ListHeaderComponent={
               sendingPhoto ? (
                 <View style={[styles.bubble, styles.bubbleMine, styles.bubblePhoto, styles.photoPlaceholder]}>
@@ -841,6 +953,7 @@ function createStyles(colors: Palette) {
     loading: { flex: 1 },
     messages: { paddingHorizontal: 10, paddingVertical: spacing.medium },
     separator: { height: 4 },
+    olderLoader: { paddingVertical: 10 },
     empty: { textAlign: 'center', color: colors.muted, marginTop: spacing.large },
     bubble: {
       maxWidth: '80%',
