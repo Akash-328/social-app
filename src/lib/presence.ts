@@ -4,9 +4,9 @@ import { AppState } from 'react-native';
 
 import { supabase } from './supabase';
 
-const HEARTBEAT_MS = 45_000;
-const REFRESH_MS = 30_000;
-const ONLINE_WITHIN_SECONDS = 90;
+const HEARTBEAT_MS = 20_000;
+const REFRESH_MS = 10_000;
+const ONLINE_WITHIN_SECONDS = 45;
 
 /** Records "I am here" while the app is open on screen. */
 export function usePresenceHeartbeat() {
@@ -16,7 +16,11 @@ export function usePresenceHeartbeat() {
     };
     beat();
     const timer = setInterval(beat, HEARTBEAT_MS);
-    const appState = AppState.addEventListener('change', beat);
+    const appState = AppState.addEventListener('change', (state) => {
+      if (state === 'active') beat();
+      // Leaving the app shows as offline straight away.
+      else if (state === 'background') void supabase.rpc('go_offline').then();
+    });
     return () => {
       clearInterval(timer);
       appState.remove();
