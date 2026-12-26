@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { useAuth } from './auth';
 import { supabase } from './supabase';
@@ -76,49 +76,52 @@ const IdentitiesContext = createContext<IdentitiesState>({
 /** Keeps track of every identity the signed-in account owns, across all three spaces. */
 export function IdentitiesProvider({ children }: { children: ReactNode }) {
   const { session } = useAuth();
+  const sessionUserId = session?.user.id ?? null;
   const [identities, setIdentities] = useState<Identity[]>([]);
   const [loading, setLoading] = useState(true);
 
   const refresh = useCallback(async () => {
-    if (!session) {
+    if (!sessionUserId) {
       setIdentities([]);
       setLoading(false);
       return;
     }
+
     setLoading(true);
     try {
-      // Make sure the restored login is fully attached before querying. Right after
-      // launch, a query can otherwise go out a moment too early and come back with
-      // zero rows (not an error) because nothing is attached to it yet.
-      await supabase.auth.getSession();
-
+      // AuthProvider has already attached the session; query directly without
+      // forcing another SecureStore session read on every refresh.
       let { data, error } = await supabase.from('my_identities').select('*');
 
-      // If it still comes back with nothing, try once more after a short pause,
-      // in case the first attempt was simply too early.
+      // Keep the original one-time retry in case RLS is attached slightly late.
       if (!error && (!data || data.length === 0)) {
         await new Promise((resolve) => setTimeout(resolve, 600));
         ({ data, error } = await supabase.from('my_identities').select('*'));
       }
 
       if (error) {
-        console.error('Failed to load identities:', error.message, error);
+        console.error('Failed to load identities:', error.message);
         return;
       }
       if (data) setIdentities(data as Identity[]);
     } finally {
       setLoading(false);
     }
-  }, [session]);
+  }, [sessionUserId]);
 
   useEffect(() => {
-    refresh();
+    void refresh();
   }, [refresh]);
 
   const hasPersonal = identities.some((identity) => identity.space === 'personal');
 
+  const value = useMemo(
+    () => ({ identities, loading, hasPersonal, refresh }),
+    [identities, loading, hasPersonal, refresh]
+  );
+
   return (
-    <IdentitiesContext.Provider value={{ identities, loading, hasPersonal, refresh }}>
+    <IdentitiesContext.Provider value={value}>
       {children}
     </IdentitiesContext.Provider>
   );
