@@ -360,9 +360,6 @@ export default function Friends() {
             accessibilityLabel="Refresh friends">
             <Ionicons name="refresh" size={21} color={colors.personal} />
           </Pressable>
-        </View>
-
-        <View style={styles.topActionsRow}>
           <Pressable
             onPress={() => router.push('/add-friend')}
             style={[styles.actionChip, { backgroundColor: colors.personal }]}>
@@ -600,6 +597,8 @@ const styles = StyleSheet.create({
   page: {
     flex: 1,
     gap: 10,
+    paddingHorizontal: 16,
+    paddingTop: 8,
   },
   topBar: {
     flexDirection: 'row',
@@ -611,10 +610,6 @@ const styles = StyleSheet.create({
   },
   topTitleWrap: {
     flex: 1,
-  },
-  topActionsRow: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
   },
   actionChip: {
     flexDirection: 'row',

@@ -2,8 +2,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Tabs, useSegments } from 'expo-router';
 import { useState } from 'react';
-import { Pressable } from 'react-native';
 
+import { OpenMenuContext } from '../../components/menu';
 import { SidePanel } from '../../components/side-panel';
 import { useTheme } from '../../theme';
 
@@ -17,25 +17,12 @@ export default function AppTabs() {
 
   const segments = useSegments() as string[];
   const inChat = segments.includes('conversation');
-  const inPublic = segments.includes('(public)');
 
   return (
-    <>
+    <OpenMenuContext.Provider value={() => setPanelOpen(true)}>
       <Tabs
         screenOptions={{
-          headerShown: !inChat && !inPublic,
-          headerStyle: { backgroundColor: colors.background },
-          headerTitleStyle: { color: colors.ink },
-          headerShadowVisible: false,
-          headerLeft: () => (
-            <Pressable
-              onPress={() => setPanelOpen(true)}
-              hitSlop={12}
-              style={{ paddingHorizontal: 12 }}
-            >
-              <Ionicons name="menu" size={24} color={colors.ink} />
-            </Pressable>
-          ),
+          headerShown: false,
           tabBarHideOnKeyboard: true,
           tabBarStyle: {
             backgroundColor: colors.background,
@@ -96,6 +83,6 @@ export default function AppTabs() {
         visible={panelOpen}
         onClose={() => setPanelOpen(false)}
       />
-    </>
+    </OpenMenuContext.Provider>
   );
 }

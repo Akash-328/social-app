@@ -2,6 +2,7 @@ import { useRouter } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
 
 import { AppMark, Body, Button, Screen, SpaceTag, TextButton, Title } from '../../../components/basics';
+import { MenuButton } from '../../../components/menu';
 import { identityFor, useIdentities } from '../../../lib/identities';
 
 export default function InterestHub() {
@@ -11,7 +12,10 @@ export default function InterestHub() {
 
   return (
     <Screen>
-      <AppMark />
+      <View style={styles.topRow}>
+        <MenuButton />
+        <AppMark />
+      </View>
       <SpaceTag space="interest" />
       <Title>Interest</Title>
 
@@ -37,6 +41,7 @@ export default function InterestHub() {
 }
 
 const styles = StyleSheet.create({
+  topRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   setup: { gap: 12 },
   actions: { gap: 12 },
   identityRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },

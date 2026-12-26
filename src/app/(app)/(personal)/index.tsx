@@ -24,6 +24,7 @@ import {
   TextButton,
   Title,
 } from '../../../components/basics';
+import { MenuButton } from '../../../components/menu';
 import { useIncomingRequestCount } from '../../../lib/friend-requests';
 import { identityFor, useIdentities } from '../../../lib/identities';
 import {
@@ -37,6 +38,7 @@ import {
 import { createAvatarSignedUrls } from '../../../lib/profile';
 import { createStatus, fetchVisibleStatuses, type Status } from '../../../lib/status';
 import { useTheme } from '../../../theme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 // Signed photo links are reused for this long before new ones are requested.
 const AVATAR_URL_MAX_AGE_MS = 20 * 60 * 1000;
@@ -381,7 +383,10 @@ function ChatsPage({
   return (
     <View style={styles.page}>
       <View style={styles.pageHeader}>
-        <Title>Chats</Title>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+          <MenuButton />
+          <Title>Chats</Title>
+        </View>
         <View style={styles.headerIcons}>
           <Pressable onPress={() => void load()} hitSlop={10} style={styles.headerIconButton}>
             <Ionicons name="refresh" size={22} color={colors.ink} />
@@ -508,9 +513,10 @@ function ChatsPage({
 export default function PersonalHome() {
   const { colors } = useTheme();
   const router = useRouter();
+  const insets = useSafeAreaInsets();
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.background }}>
+    <View style={{ flex: 1, paddingTop: insets.top, backgroundColor: colors.background }}>
       <ChatsPage
         onOpenFriends={() => router.push('/friends')}
         onOpenProfile={() => router.push('/edit-profile-personal')}
