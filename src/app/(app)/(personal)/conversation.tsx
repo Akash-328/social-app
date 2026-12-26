@@ -45,6 +45,11 @@ import {
   savePhotoToGallery,
 } from '../../../lib/photos';
 import { createAvatarSignedUrls } from '../../../lib/profile';
+import {
+  clearPresentedConversationNotifications,
+  getActiveConversationId,
+  setActiveConversationId,
+} from '../../../lib/push-notifications';
 import { supabase } from '../../../lib/supabase';
 import { spacing, useTheme, type Palette } from '../../../theme';
 
@@ -376,6 +381,8 @@ export default function Conversation() {
     if (!id) return;
 
     let active = true;
+    setActiveConversationId(id);
+    void clearPresentedConversationNotifications(id);
 
     setLoading(true);
     setMessages([]);
@@ -453,6 +460,9 @@ export default function Conversation() {
     return () => {
       active = false;
       unsubscribe();
+      if (getActiveConversationId() === id) {
+        setActiveConversationId(null);
+      }
     };
   }, [id]);
 

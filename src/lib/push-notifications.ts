@@ -1,15 +1,56 @@
-
 import Constants from 'expo-constants';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
 import { supabase } from './supabase';
 
+let activeConversationId: string | null = null;
+
+export function setActiveConversationId(conversationId: string | null) {
+  activeConversationId = conversationId;
+}
+
+export function getActiveConversationId(): string | null {
+  return activeConversationId;
+}
+
+/** Clears delivered tray notifications when entering a conversation. */
+export async function clearPresentedConversationNotifications(
+  conversationId: string
+): Promise<void> {
+  if (Platform.OS === 'web') return;
+
+  try {
+    const presented = await Notifications.getPresentedNotificationsAsync();
+    const matching = presented.filter((item) => {
+      const data = item.request.content.data as Record<string, unknown>;
+      return data.conversationId === conversationId;
+    });
+
+    if (matching.length > 0) {
+      await Promise.all(
+        matching.map((item) =>
+          Notifications.dismissNotificationAsync(item.request.identifier)
+        )
+      );
+      console.log('Dismissed matched chat notifications:', matching.length);
+    } else {
+      // FCM notifications posted directly by Android while the app was closed do not
+      // expose conversationId through Expo's request extras, so clear native tray items.
+      await Notifications.dismissAllNotificationsAsync();
+      console.log('Cleared native system tray notifications on chat open');
+    }
+
+    await Notifications.setBadgeCountAsync(0);
+  } catch (error) {
+    console.warn('Could not clear chat notifications:', error);
+  }
+}
+
 export async function registerPushToken(
   userId: string,
 ): Promise<string | null> {
   try {
-    // Android requires a notification channel.
     if (Platform.OS === 'android') {
       await Notifications.setNotificationChannelAsync('messages', {
         name: 'Messages',
@@ -20,7 +61,6 @@ export async function registerPushToken(
       });
     }
 
-    // Check notification permission.
     const permission = await Notifications.getPermissionsAsync();
     let finalStatus = permission.status;
 
@@ -34,7 +74,6 @@ export async function registerPushToken(
       return null;
     }
 
-    // Get the Expo project ID.
     const projectId =
       Constants.easConfig?.projectId ??
       Constants.expoConfig?.extra?.eas?.projectId;
@@ -43,12 +82,10 @@ export async function registerPushToken(
       throw new Error('Expo project ID not found.');
     }
 
-    // Obtain the Expo push token.
     const token = (
       await Notifications.getExpoPushTokenAsync({ projectId })
     ).data;
 
-    // Save the token against the logged-in Supabase account.
     const { error } = await supabase.from('push_tokens').upsert(
       {
         user_id: userId,
