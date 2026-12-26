@@ -13,7 +13,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  useWindowDimensions,
   View,
 } from 'react-native';
 
@@ -505,49 +504,18 @@ function ChatsPage({
   );
 }
 
-function SearchPage() {
-  const { colors } = useTheme();
-  const router = useRouter();
-
-  return (
-    <View style={styles.page}>
-      <View style={styles.pageHeader}>
-        <Ionicons name="search" size={22} color={colors.muted} />
-        <Title>Search</Title>
-      </View>
-      <ScrollView contentContainerStyle={styles.searchContent} showsVerticalScrollIndicator={false}>
-        <Body muted>Find people by username and send a friend request.</Body>
-        <Button title="Add friend" onPress={() => router.push('/add-friend')} />
-      </ScrollView>
-    </View>
-  );
-}
-
 /** Personal opens directly into this: a WhatsApp/Telegram-style chat list. */
 export default function PersonalHome() {
   const { colors } = useTheme();
   const router = useRouter();
-  const { width } = useWindowDimensions();
 
   return (
-    <ScrollView
-      horizontal
-      pagingEnabled
-      nestedScrollEnabled
-      directionalLockEnabled
-      showsHorizontalScrollIndicator={false}
-      style={{ backgroundColor: colors.background }}
-    >
-      <View style={{ width }}>
-        <ChatsPage
-          onOpenFriends={() => router.push('/friends')}
-          onOpenProfile={() => router.push('/edit-profile-personal')}
-        />
-      </View>
-      <View style={{ width }}>
-        <SearchPage />
-      </View>
-    </ScrollView>
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
+      <ChatsPage
+        onOpenFriends={() => router.push('/friends')}
+        onOpenProfile={() => router.push('/edit-profile-personal')}
+      />
+    </View>
   );
 }
 
@@ -623,5 +591,4 @@ const styles = StyleSheet.create({
   sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   sheetTabs: { flexDirection: 'row', gap: 16 },
   form: { gap: 8 },
-  searchContent: { paddingHorizontal: 16, gap: 12, paddingBottom: 40 },
 });
