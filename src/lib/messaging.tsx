@@ -20,6 +20,8 @@ export type Message = {
   deleted_at: string | null;
   reply_to_message_id: string | null;
   forwarded?: boolean;
+  /** Set only while the message is still waiting to leave this phone. */
+  pending?: 'waiting' | 'failed';
 };
 
 export type PinnedMessage = {

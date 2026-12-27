@@ -1,7 +1,8 @@
 import type { AuthError, Session } from '@supabase/supabase-js';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 
-import { supabase } from './supabase';
+import { clearCache } from './cache';
+import { sessionStore, supabase } from './supabase';
 
 type AuthState = { session: Session | null; loading: boolean };
 
@@ -17,15 +18,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // Read any saved login from the phone's secure store.
     supabase.auth
       .getSession()
-      .then(({ data }) => {
-        if (active) setState({ session: data.session, loading: false });
+      .then(async ({ data, error }) => {
+        let session = data.session;
+        // Offline with an expired login: stay signed in with the saved one.
+        // It refreshes by itself once the network is back.
+        if (!session && error?.name === 'AuthRetryableFetchError') {
+          const key = (supabase.auth as unknown as { storageKey: string }).storageKey;
+          const saved = await sessionStore.getItem(key);
+          session = saved ? (JSON.parse(saved) as Session) : null;
+        }
+        if (active) setState({ session, loading: false });
       })
       .catch(() => {
         if (active) setState({ session: null, loading: false });
       });
 
     // Keep this callback simple: it only stores the new session.
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
+      // getSession above decides the starting state.
+      if (event === 'INITIAL_SESSION') return;
+      if (event === 'SIGNED_OUT') void clearCache();
       if (active) setState({ session, loading: false });
     });
 

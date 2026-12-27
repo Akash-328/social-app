@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { useAuth } from './auth';
-import { clearCache, readCache, writeCache } from './cache';
+import { readCache, writeCache } from './cache';
 import { supabase } from './supabase';
 
 export type SpaceType = 'personal' | 'public' | 'interest';
@@ -113,10 +113,7 @@ export function IdentitiesProvider({ children }: { children: ReactNode }) {
     if (authLoading) return;
     setIdentities([]);
     setLoadedFor(null);
-    if (!sessionUserId) {
-      void clearCache();
-      return;
-    }
+    if (!sessionUserId) return;
     let active = true;
     // Show the saved copy straight away, then check with the server.
     void readCache<Identity[]>(`identities:${sessionUserId}`).then((saved) => {

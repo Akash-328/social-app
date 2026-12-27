@@ -33,7 +33,6 @@ import {
   fetchPinnedMessages,
   hideMessageForMe,
   pinMessage,
-  sendMessage,
   subscribeToMessages,
   unpinMessage,
   type ConversationSummary,
@@ -44,6 +43,7 @@ import { usePeerPresence } from '../../../lib/presence';
 import { ForwardSheet, MessageInfoSheet } from '../../../components/chat/sheets';
 import { SwipeToReply } from '../../../components/chat/swipe-to-reply';
 import { MORE_REACTIONS, QUICK_REACTIONS, useReactions } from '../../../lib/reactions';
+import { discardMessage, onMessageSent, queueMessage, retryMessage, useOutbox } from '../../../lib/outbox';
 import { readCache, writeCache } from '../../../lib/cache';
 import { useTyping } from '../../../lib/typing';
 import { statusFor, useMarkRead, useReceipts, type MessageStatus } from '../../../lib/receipts';
@@ -180,9 +180,17 @@ const MessageBubble = memo(function MessageBubble({
         {status ? ' ' : ''}
         {status ? (
           <Ionicons
-            name={status === 'sent' ? 'checkmark' : 'checkmark-done'}
+            name={
+              status === 'pending'
+                ? 'time-outline'
+                : status === 'failed'
+                  ? 'alert-circle'
+                  : status === 'sent'
+                    ? 'checkmark'
+                    : 'checkmark-done'
+            }
             size={14}
-            color={status === 'read' ? '#6FE3FF' : '#ffffffb3'}
+            color={status === 'read' ? '#6FE3FF' : status === 'failed' ? '#FF8A80' : '#ffffffb3'}
             accessibilityLabel={status === 'read' ? 'Seen' : status}
           />
         ) : null}
@@ -245,7 +253,6 @@ export default function Conversation() {
   const [peer, setPeer] = useState<Peer | null>(null);
   const [peerBusy, setPeerBusy] = useState(false);
   const [draft, setDraft] = useState('');
-  const [sending, setSending] = useState(false);
   const [sendingPhoto, setSendingPhoto] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [photoUrls, setPhotoUrls] = useState<Map<string, string>>(new Map());
@@ -515,7 +522,24 @@ export default function Conversation() {
     };
   }, [id]);
 
-  const listData = useMemo(() => [...messages].reverse(), [messages]);
+  const outbox = useOutbox();
+  const listData = useMemo(() => {
+    const known = new Set(messages.map((m) => m.id));
+    const waiting = outbox.filter((m) => m.conversation_id === id && !known.has(m.id));
+    return [...messages, ...waiting].reverse() as Message[];
+  }, [messages, outbox, id]);
+
+  // Put a message into the chat the moment the server accepts it.
+  useEffect(
+    () =>
+      onMessageSent((sent) => {
+        if (sent.conversation_id !== id) return;
+        setMessages((current) =>
+          current.some((m) => m.id === sent.id) ? current : [...current, sent]
+        );
+      }),
+    [id]
+  );
   const messagesById = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
 
   async function jumpToMessage(messageId: string) {
@@ -559,6 +583,19 @@ export default function Conversation() {
 
   const openMenu = useCallback((message: Message, pressY: number) => {
     if (message.deleted_at) return;
+    if (message.pending) {
+      // Not on the server yet, so only retry or delete make sense.
+      Alert.alert(
+        message.pending === 'failed' ? 'Message not sent' : 'Waiting for connection',
+        undefined,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Delete', style: 'destructive', onPress: () => discardMessage(message.id) },
+          { text: 'Try again', onPress: () => retryMessage(message.id) },
+        ]
+      );
+      return;
+    }
     setMenuY(pressY);
     setMenuMessage(message);
   }, []);
@@ -615,30 +652,16 @@ export default function Conversation() {
     );
   }
 
-  async function handleSend() {
+  function handleSend() {
     const text = draft.trim();
-    if (!id || !text || sending) return;
-
-    const replyTarget = replyingTo;
+    if (!id || !text || !myIdentityId) return;
 
     setError(null);
+    // It shows in the chat at once and leaves the phone when there is a connection.
+    queueMessage(id, myIdentityId, text, replyingTo?.id ?? null);
     setDraft('');
     setReplyingTo(null);
-    setSending(true);
-
-    try {
-      const { error: sendError } = await sendMessage(id, text, replyTarget?.id);
-      if (sendError) {
-        setError(sendError);
-        setDraft(text);
-        setReplyingTo(replyTarget);
-        return;
-      }
-      await addMissingMessages();
-      listRef.current?.scrollToOffset({ offset: 0, animated: true });
-    } finally {
-      setSending(false);
-    }
+    listRef.current?.scrollToOffset({ offset: 0, animated: true });
   }
 
   async function handleAttachPhoto() {
@@ -712,7 +735,7 @@ export default function Conversation() {
       const deleted = Boolean(item.deleted_at);
       const replied = item.reply_to_message_id ? messagesById.get(item.reply_to_message_id) : undefined;
       return (
-        <SwipeToReply onReply={deleted ? undefined : () => setReplyingTo(item)}>
+        <SwipeToReply onReply={deleted || item.pending ? undefined : () => setReplyingTo(item)}>
         <MessageBubble
           message={item}
           mine={item.sender_identity_id === myIdentityId}
@@ -725,7 +748,11 @@ export default function Conversation() {
           reactions={deleted ? undefined : summaries.get(item.id)}
           status={
             item.sender_identity_id === myIdentityId && !deleted
-              ? statusFor(item.created_at, receipts)
+              ? item.pending
+                ? item.pending === 'failed'
+                  ? 'failed'
+                  : 'pending'
+                : statusFor(item.created_at, receipts)
               : undefined
           }
         />
@@ -737,7 +764,7 @@ export default function Conversation() {
 
   const menuIsPinned = menuMessage ? pinned.some((p) => p.message_id === menuMessage.id) : false;
   const menuIsMine = menuMessage ? menuMessage.sender_identity_id === myIdentityId : false;
-  const canSend = Boolean(draft.trim()) && !sending;
+  const canSend = Boolean(draft.trim());
   const showPeerBanner = peer !== null && !isGroup && (peer.relation !== 'friends' || peer.blockedByMe);
   const me = identityFor(identities, 'personal');
   const typingLabel = useTyping({

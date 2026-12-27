@@ -6,6 +6,8 @@ import { useState } from 'react';
 import { OpenMenuContext } from '../../components/menu';
 import { useDeliveryReceipts } from '../../lib/receipts';
 import { usePresenceHeartbeat } from '../../lib/presence';
+import { useAuth } from '../../lib/auth';
+import { useOutboxSender } from '../../lib/outbox';
 import { SidePanel } from '../../components/side-panel';
 import { useTheme } from '../../theme';
 
@@ -17,6 +19,8 @@ export default function AppTabs() {
   const { colors } = useTheme();
   const [panelOpen, setPanelOpen] = useState(false);
   useDeliveryReceipts();
+  const { session: outboxSession } = useAuth();
+  useOutboxSender(outboxSession?.user.id);
   usePresenceHeartbeat();
 
   const segments = useSegments() as string[];

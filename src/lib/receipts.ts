@@ -4,7 +4,7 @@ import { AppState } from 'react-native';
 
 import { supabase } from './supabase';
 
-export type MessageStatus = 'sent' | 'delivered' | 'read';
+export type MessageStatus = 'pending' | 'failed' | 'sent' | 'delivered' | 'read';
 
 const channelName = (base: string) => `${base}:${Date.now()}:${Math.random()}`;
 
