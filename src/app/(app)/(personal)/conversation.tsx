@@ -40,6 +40,8 @@ import {
   type PinnedMessage,
 } from '../../../lib/messaging';
 import { usePeerPresence } from '../../../lib/presence';
+import { ForwardSheet, MessageInfoSheet } from '../../../components/chat/sheets';
+import { SwipeToReply } from '../../../components/chat/swipe-to-reply';
 import { MORE_REACTIONS, QUICK_REACTIONS, useReactions } from '../../../lib/reactions';
 import { useTyping } from '../../../lib/typing';
 import { statusFor, useMarkRead, useReceipts, type MessageStatus } from '../../../lib/receipts';
@@ -154,6 +156,11 @@ const MessageBubble = memo(function MessageBubble({
           </Text>
         </View>
       )}
+      {message.forwarded && !deleted ? (
+        <Text style={[styles.bubbleTime, mine ? styles.bubbleTimeMine : styles.bubbleTimeTheirs, { alignSelf: 'flex-start', fontStyle: 'italic' }]}>
+          ↪ Forwarded
+        </Text>
+      ) : null}
       {photoUrl ? (
         <Image source={{ uri: photoUrl }} style={styles.photo} resizeMode="cover" />
       ) : (
@@ -251,6 +258,8 @@ export default function Conversation() {
   const [pendingJumpId, setPendingJumpId] = useState<string | null>(null);
   const [menuMessage, setMenuMessage] = useState<Message | null>(null);
   const [menuY, setMenuY] = useState(0);
+  const [forwardId, setForwardId] = useState<string | null>(null);
+  const [infoMessage, setInfoMessage] = useState<Message | null>(null);
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
@@ -675,6 +684,7 @@ export default function Conversation() {
       const deleted = Boolean(item.deleted_at);
       const replied = item.reply_to_message_id ? messagesById.get(item.reply_to_message_id) : undefined;
       return (
+        <SwipeToReply onReply={deleted ? undefined : () => setReplyingTo(item)}>
         <MessageBubble
           message={item}
           mine={item.sender_identity_id === myIdentityId}
@@ -691,6 +701,7 @@ export default function Conversation() {
               : undefined
           }
         />
+        </SwipeToReply>
       );
     },
     [messagesById, myIdentityId, photoUrls, highlightedId, styles, openMenu, openPhoto, receipts, summaries]
@@ -936,6 +947,28 @@ export default function Conversation() {
                   }}>
                   <Ionicons name="arrow-undo" size={23} color={colors.ink} />
                 </Pressable>
+                {menuMessage.body !== '📷 Photo' ? (
+                  <Pressable
+                    accessibilityLabel="Forward"
+                    hitSlop={10}
+                    onPress={() => {
+                      setForwardId(menuMessage.id);
+                      setMenuMessage(null);
+                    }}>
+                    <Ionicons name="arrow-redo" size={23} color={colors.ink} />
+                  </Pressable>
+                ) : null}
+                {menuMessage.sender_identity_id === myIdentityId ? (
+                  <Pressable
+                    accessibilityLabel="Message info"
+                    hitSlop={10}
+                    onPress={() => {
+                      setInfoMessage(menuMessage);
+                      setMenuMessage(null);
+                    }}>
+                    <Ionicons name="information-circle-outline" size={25} color={colors.ink} />
+                  </Pressable>
+                ) : null}
                 <Pressable
                   accessibilityLabel={menuIsPinned ? 'Unpin' : 'Pin'}
                   hitSlop={10}
@@ -993,6 +1026,15 @@ export default function Conversation() {
           ) : null}
         </View>
       </Modal>
+
+      {forwardId ? <ForwardSheet messageId={forwardId} onClose={() => setForwardId(null)} /> : null}
+      {infoMessage ? (
+        <MessageInfoSheet
+          messageId={infoMessage.id}
+          body={infoMessage.body}
+          onClose={() => setInfoMessage(null)}
+        />
+      ) : null}
 
       <Modal visible={profileOpen} animationType="slide" onRequestClose={() => setProfileOpen(false)}>
         <SafeAreaView style={styles.profileScreen}>

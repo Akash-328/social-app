@@ -19,6 +19,7 @@ export type Message = {
   created_at: string;
   deleted_at: string | null;
   reply_to_message_id: string | null;
+  forwarded?: boolean;
 };
 
 export type PinnedMessage = {
