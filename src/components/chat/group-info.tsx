@@ -1,8 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
-import { Alert, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { Alert, Modal, Pressable, ScrollView, Share, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { fetchFriends, type FriendEntry } from '../../lib/friends';
 import { nameColor, type Member } from '../../lib/groups';
 import { addGroupMember, leaveConversation } from '../../lib/messaging';
 import { supabase } from '../../lib/supabase';
@@ -25,13 +26,14 @@ export function GroupInfo(props: Props) {
   const { colors } = useTheme();
   const [name, setName] = useState(title);
   const [about, setAbout] = useState(description);
-  const [username, setUsername] = useState('');
+  const [friends, setFriends] = useState<FriendEntry[] | null>(null);
   const amAdmin = members.some((m) => m.id === myId && m.admin);
 
   useEffect(() => {
     if (!visible) return;
     setName(title);
     setAbout(description);
+    setFriends(null);
     onChanged();
     // Refresh once each time the page opens.
   }, [visible]);
@@ -40,6 +42,23 @@ export function GroupInfo(props: Props) {
     const { error } = await job;
     if (error) Alert.alert('Group', typeof error === 'string' ? error : error.message);
     else onChanged();
+  }
+
+  async function toggleFriends() {
+    if (friends) return setFriends(null);
+    try {
+      setFriends(await fetchFriends());
+    } catch {
+      Alert.alert('Group', 'Could not load your friends.');
+    }
+  }
+
+  async function shareInvite(reset: boolean) {
+    const { data, error } = await supabase.rpc('get_group_invite', { p_conversation_id: conversationId, p_reset: reset });
+    if (error) return Alert.alert('Group', error.message);
+    await Share.share({
+      message: `Join my group “${title}” on Social\nhttps://akash-328.github.io/social-app/?code=${data}`,
+    });
   }
 
   function options(member: Member) {
@@ -76,6 +95,7 @@ export function GroupInfo(props: Props) {
 
   const input = { color: colors.ink, borderBottomWidth: 1, borderBottomColor: colors.muted, paddingVertical: 8 };
   const link = { color: colors.personal, fontWeight: '700' as const, paddingVertical: 8 };
+  const addable = friends?.filter((f) => !members.some((m) => m.id === f.identity_id));
   const edited = name.trim() !== title || about.trim() !== description;
 
   return (
@@ -103,11 +123,23 @@ export function GroupInfo(props: Props) {
           ) : null}
 
           {amAdmin ? (
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-              <TextInput value={username} onChangeText={setUsername} autoCapitalize="none"
-                placeholder="Friend’s username" placeholderTextColor={colors.muted} style={[input, { flex: 1 }]} />
-              <Pressable onPress={() => { if (username.trim()) void run(addGroupMember(conversationId, username)); setUsername(''); }}>
-                <Text style={link}>Add</Text>
+            <View>
+              <Pressable onPress={() => void toggleFriends()}>
+                <Text style={link}>{friends ? 'Close' : 'Add members'}</Text>
+              </Pressable>
+              {addable?.length === 0 ? <Text style={{ color: colors.muted }}>All your friends are already here.</Text> : null}
+              {addable?.map((friend) => (
+                <Pressable key={friend.identity_id} onPress={() => void run(addGroupMember(conversationId, friend.username))}
+                  style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Text style={{ color: colors.ink }}>{friend.display_name || friend.username}</Text>
+                  <Text style={link}>Add</Text>
+                </Pressable>
+              ))}
+              <Pressable onPress={() => void shareInvite(false)}>
+                <Text style={link}>Invite via link</Text>
+              </Pressable>
+              <Pressable onPress={() => void shareInvite(true)}>
+                <Text style={link}>Reset link and share new one</Text>
               </Pressable>
             </View>
           ) : null}

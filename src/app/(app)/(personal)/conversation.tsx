@@ -215,6 +215,16 @@ const MessageBubble = memo(function MessageBubble({
   );
 });
 
+async function copyText(text: string) {
+  try {
+    // Loaded only when used, so an older app build shows a notice instead of crashing.
+    const Clipboard = require('expo-clipboard') as typeof import('expo-clipboard');
+    await Clipboard.setStringAsync(text);
+  } catch {
+    Alert.alert('Copy', 'Copying needs the latest app build.');
+  }
+}
+
 const INITIAL_MESSAGE_PAGE = 40;
 const OLDER_MESSAGE_PAGE = 30;
 
@@ -757,7 +767,7 @@ export default function Conversation() {
           photoUrl={deleted ? null : photoUrls.get(item.id)}
           repliedBody={replied ? replied.body : undefined}
           senderName={
-            isGroup && item.sender_identity_id !== myIdentityId
+            isGroup && group.loaded && item.sender_identity_id !== myIdentityId
               ? (memberNames.get(item.sender_identity_id) ?? 'Former member')
               : undefined
           }
@@ -780,7 +790,7 @@ export default function Conversation() {
         </SwipeToReply>
       );
     },
-    [messagesById, myIdentityId, photoUrls, highlightedId, styles, openMenu, openPhoto, receipts, summaries, isGroup, memberNames]
+    [messagesById, myIdentityId, photoUrls, highlightedId, styles, openMenu, openPhoto, receipts, summaries, isGroup, group.loaded, memberNames]
   );
 
   const menuIsPinned = menuMessage ? pinned.some((p) => p.message_id === menuMessage.id) : false;
@@ -1024,6 +1034,17 @@ export default function Conversation() {
                   }}>
                   <Ionicons name="arrow-undo" size={23} color={colors.ink} />
                 </Pressable>
+                {menuMessage.body !== '📷 Photo' && !menuMessage.deleted_at ? (
+                  <Pressable
+                    accessibilityLabel="Copy"
+                    hitSlop={10}
+                    onPress={() => {
+                      void copyText(menuMessage.body);
+                      setMenuMessage(null);
+                    }}>
+                    <Ionicons name="copy-outline" size={23} color={colors.ink} />
+                  </Pressable>
+                ) : null}
                 {menuMessage.body !== '📷 Photo' ? (
                   <Pressable
                     accessibilityLabel="Forward"

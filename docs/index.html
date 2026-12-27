@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Join a group on Social</title>
+<style>
+  body{font-family:system-ui,sans-serif;max-width:360px;margin:0 auto;padding:48px 24px;text-align:center}
+  a,code{display:block;padding:14px;border-radius:12px;margin:16px 0;word-break:break-all}
+  a{background:#208AEF;color:#fff;text-decoration:none;font-weight:700}
+  code{background:#8882;user-select:all}
+  :root{color-scheme:light dark}
+</style>
+</head>
+<body>
+<h1>Social</h1>
+<p id="text">You’re invited to a group.</p>
+<a id="open" hidden>Open in app</a>
+<p id="help" hidden>Button not working? In the app, tap “Join with code” and enter:</p>
+<code id="code" hidden></code>
+<script>
+  var code = new URLSearchParams(location.search).get('code') || '';
+  if (/^[a-f0-9]{32}$/.test(code)) {
+    document.getElementById('open').href = 'socialapp://join?code=' + code;
+    document.getElementById('code').textContent = code;
+    ['open', 'help', 'code'].forEach(function (id) { document.getElementById(id).hidden = false; });
+  } else {
+    document.getElementById('text').textContent = 'This invite link isn’t complete.';
+  }
+</script>
+</body>
+</html>

@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import { readCache, writeCache } from './cache';
 import { supabase } from './supabase';
 
 export type Member = { id: string; name: string; username: string; admin: boolean };
 
 /** Members of a group, loaded once per group and again only when asked. */
 export function useGroupMembers(conversationId: string | undefined, isGroup: boolean) {
-  const [members, setMembers] = useState<Member[]>([]);
-  const [description, setDescription] = useState('');
+  type Info = { id: string; members: Member[]; description: string };
+  const [info, setInfo] = useState<Info | null>(null);
 
   const reload = useCallback(async () => {
     if (!conversationId || !isGroup) return;
@@ -22,24 +23,34 @@ export function useGroupMembers(conversationId: string | undefined, isGroup: boo
       .in('id', rows.map((r) => r.identity_id));
     if (!people) return;
     const admins = new Set(rows.filter((r) => r.role === 'admin').map((r) => r.identity_id));
-    setMembers(
-      people
+    const next: Info = {
+      id: conversationId,
+      description: group?.description ?? '',
+      members: people
         .map((p) => ({
           id: p.id,
           username: p.username,
           name: p.display_name || p.username,
           admin: admins.has(p.id),
         }))
-        .sort((a, b) => Number(b.admin) - Number(a.admin) || a.name.localeCompare(b.name))
-    );
-    setDescription(group?.description ?? '');
+        .sort((a, b) => Number(b.admin) - Number(a.admin) || a.name.localeCompare(b.name)),
+    };
+    setInfo(next);
+    writeCache(`group:${conversationId}`, next);
   }, [conversationId, isGroup]);
 
   useEffect(() => {
+    if (!conversationId || !isGroup) return;
+    // Names saved on the phone first, then fresh ones from the server.
+    void readCache<Info>(`group:${conversationId}`).then((saved) => {
+      if (saved) setInfo((current) => (current?.id === saved.id ? current : saved));
+    });
     void reload();
-  }, [reload]);
+  }, [conversationId, isGroup, reload]);
 
-  return { members, description, reload };
+  const current = info && info.id === conversationId ? info : null;
+  const members = useMemo(() => current?.members ?? [], [current]);
+  return { members, description: current?.description ?? '', loaded: current !== null, reload };
 }
 
 /** The same person always gets the same name colour. */

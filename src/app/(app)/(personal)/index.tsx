@@ -455,7 +455,6 @@ function ChatsPage({
               <View style={styles.chatRowInfo}>
                 <Text style={[styles.chatName, { color: colors.ink }]} numberOfLines={1}>
                   {conversation.display_title}
-                  {conversation.participant_count > 2 ? ` (${conversation.participant_count})` : ''}
                 </Text>
                 <Text style={[styles.chatPreview, { color: colors.muted }]} numberOfLines={1}>
                   {conversation.last_message_body ?? 'Say hello'}
@@ -508,6 +507,7 @@ function ChatsPage({
                 <View style={styles.sheetTabs}>
                   <TextButton title="New chat" onPress={() => setMode('chat')} />
                   <TextButton title="New group" onPress={() => setMode('group')} />
+                  <TextButton title={'Join with code'} onPress={() => { closeSheet(); router.push('/join'); }} />
                 </View>
                 <Pressable onPress={closeSheet} hitSlop={12}>
                   <Ionicons name="close" size={24} color={colors.ink} />
