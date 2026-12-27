@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
-import { Alert, Modal, Pressable, ScrollView, Share, Text, TextInput, View } from 'react-native';
+import { Switch, Alert, Modal, Pressable, ScrollView, Share, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { fetchFriends, type FriendEntry } from '../../lib/friends';
@@ -20,6 +20,48 @@ type Props = {
   onChanged: () => void;
   onLeft: () => void;
 };
+
+function GroupSettings({ conversationId, myId, amAdmin }: { conversationId: string; myId?: string; amAdmin: boolean }) {
+  const { colors } = useTheme();
+  const [muted, setMuted] = useState<boolean | null>(null);
+  const [adminsOnly, setAdminsOnly] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    if (!myId) return;
+    void supabase.from('conversation_participants').select('muted')
+      .eq('conversation_id', conversationId).eq('identity_id', myId).maybeSingle()
+      .then(({ data }) => data && setMuted(data.muted));
+    void supabase.from('conversations').select('admins_only').eq('id', conversationId).maybeSingle()
+      .then(({ data }) => data && setAdminsOnly(data.admins_only));
+  }, [conversationId, myId]);
+
+  async function change(name: string, args: object, value: boolean, set: (v: boolean) => void) {
+    set(value);
+    const { error } = await supabase.rpc(name, args);
+    if (error) {
+      set(!value);
+      Alert.alert('Group', error.message);
+    }
+  }
+
+  const row = { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' } as const;
+  return (
+    <View style={{ gap: 8 }}>
+      <View style={row}>
+        <Text style={{ color: colors.ink, fontWeight: '600' }}>Mute notifications</Text>
+        <Switch value={muted ?? false} disabled={muted === null}
+          onValueChange={(v) => void change('set_group_muted', { p_conversation_id: conversationId, p_muted: v }, v, setMuted)} />
+      </View>
+      {amAdmin ? (
+        <View style={row}>
+          <Text style={{ color: colors.ink, fontWeight: '600' }}>Only admins can send</Text>
+          <Switch value={adminsOnly ?? false} disabled={adminsOnly === null}
+            onValueChange={(v) => void change('set_group_admins_only', { p_conversation_id: conversationId, p_on: v }, v, setAdminsOnly)} />
+        </View>
+      ) : null}
+    </View>
+  );
+}
 
 export function GroupInfo(props: Props) {
   const { visible, conversationId, title, description, members, myId, onClose, onChanged, onLeft } = props;
@@ -121,6 +163,8 @@ export function GroupInfo(props: Props) {
               <Text style={link}>Save changes</Text>
             </Pressable>
           ) : null}
+
+          <GroupSettings conversationId={conversationId} myId={myId} amAdmin={amAdmin} />
 
           {amAdmin ? (
             <View>

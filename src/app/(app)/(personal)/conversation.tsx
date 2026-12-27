@@ -799,6 +799,13 @@ export default function Conversation() {
   const renderItem = useCallback(
     ({ item }: { item: Message }) => {
       const deleted = Boolean(item.deleted_at);
+      if (item.is_system) {
+        return (
+          <Text style={{ alignSelf: 'center', marginVertical: 6, fontSize: 12, color: colors.muted, textAlign: 'center' }}>
+            {item.body}
+          </Text>
+        );
+      }
       const replied = item.reply_to_message_id ? messagesById.get(item.reply_to_message_id) : undefined;
       return (
         <SwipeToReply onReply={deleted || item.pending ? undefined : () => setReplyingTo(item)}>
@@ -831,7 +838,7 @@ export default function Conversation() {
         </SwipeToReply>
       );
     },
-    [messagesById, myIdentityId, photoUrls, highlightedId, styles, openMenu, openPhoto, receipts, summaries, isGroup, group.loaded, memberNames]
+    [messagesById, myIdentityId, photoUrls, highlightedId, styles, openMenu, openPhoto, receipts, summaries, isGroup, group.loaded, memberNames, colors]
   );
 
   const menuIsPinned = menuMessage ? pinned.some((p) => p.message_id === menuMessage.id) : false;
