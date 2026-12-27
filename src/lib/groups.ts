@@ -5,9 +5,12 @@ import { supabase } from './supabase';
 
 export type Member = { id: string; name: string; username: string; admin: boolean };
 
+type Info = { id: string; members: Member[]; description: string };
+// Kept while the app runs, so names are there on the very first frame.
+const seen = new Map<string, Info>();
+
 /** Members of a group, loaded once per group and again only when asked. */
 export function useGroupMembers(conversationId: string | undefined, isGroup: boolean) {
-  type Info = { id: string; members: Member[]; description: string };
   const [info, setInfo] = useState<Info | null>(null);
 
   const reload = useCallback(async () => {
@@ -35,6 +38,7 @@ export function useGroupMembers(conversationId: string | undefined, isGroup: boo
         }))
         .sort((a, b) => Number(b.admin) - Number(a.admin) || a.name.localeCompare(b.name)),
     };
+    seen.set(conversationId, next);
     setInfo(next);
     writeCache(`group:${conversationId}`, next);
   }, [conversationId, isGroup]);
@@ -48,7 +52,8 @@ export function useGroupMembers(conversationId: string | undefined, isGroup: boo
     void reload();
   }, [conversationId, isGroup, reload]);
 
-  const current = info && info.id === conversationId ? info : null;
+  const current =
+    info && info.id === conversationId ? info : ((conversationId && seen.get(conversationId)) || null);
   const members = useMemo(() => current?.members ?? [], [current]);
   return { members, description: current?.description ?? '', loaded: current !== null, reload };
 }

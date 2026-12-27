@@ -225,6 +225,9 @@ async function copyText(text: string) {
   }
 }
 
+// Chats opened since the app started, so reopening needs no waiting at all.
+const seenChats = new Map<string, ConversationSummary>();
+
 const INITIAL_MESSAGE_PAGE = 40;
 const OLDER_MESSAGE_PAGE = 30;
 
@@ -496,7 +499,11 @@ export default function Conversation() {
     loadingOlderRef.current = false;
     setLoadingOlder(false);
     setHeaderReady(false);
-    setConversation(null);
+    setConversation(seenChats.get(id) ?? null);
+    // Know at once whether this is a group, without waiting for the server.
+    void readCache<ConversationSummary>(`chat:${id}`).then((saved) => {
+      if (active && saved) setConversation((current) => current ?? saved);
+    });
     setHeaderPhotoUrl(null);
     setPeer(null);
 
@@ -513,6 +520,10 @@ export default function Conversation() {
 
         const found = (data as ConversationSummary | null) ?? null;
         setConversation(found);
+        if (found) {
+          seenChats.set(id, found);
+          writeCache(`chat:${id}`, found);
+        }
 
         if (found?.other_avatar_url) {
           const signed = await createAvatarSignedUrls([found.other_avatar_url]);
@@ -1379,8 +1390,8 @@ function createStyles(colors: Palette) {
     actionBar: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 26,
-      paddingHorizontal: 16,
+      gap: 18,
+      paddingHorizontal: 14,
       paddingBottom: 12,
       backgroundColor: colors.background,
     },
