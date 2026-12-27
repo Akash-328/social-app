@@ -1,4 +1,3 @@
-
 import {
   Fraunces_600SemiBold,
   Fraunces_700Bold,
@@ -17,15 +16,11 @@ import { ThemeProvider, useTheme } from '../theme';
 // Keep the logo on screen until there is something real to show.
 void SplashScreen.preventAutoHideAsync().catch(() => {});
 
-/**
- * Sends signed-out people to the welcome screen, and signed-in people without
- * a Personal identity yet to the required setup screen.
- */
 function AuthGate() {
   const { colors } = useTheme();
   const { session, loading: authLoading } = useAuth();
   const { hasPersonal, loading: identitiesLoading } = useIdentities();
-  const segments = useSegments();
+  const segments = useSegments() as string[];
   const router = useRouter();
 
   const group = segments[0] as string | undefined;
