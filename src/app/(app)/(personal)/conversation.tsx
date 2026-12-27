@@ -1,7 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useWindowDimensions,
+import type { ComponentRef } from 'react';
+import { Keyboard, useWindowDimensions,
   ScrollView,
   ActivityIndicator,
   Alert,
@@ -259,6 +260,7 @@ export default function Conversation() {
   const [menuMessage, setMenuMessage] = useState<Message | null>(null);
   const [menuY, setMenuY] = useState(0);
   const [forwardId, setForwardId] = useState<string | null>(null);
+  const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const [infoMessage, setInfoMessage] = useState<Message | null>(null);
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
@@ -679,6 +681,15 @@ export default function Conversation() {
     if (failure) setError(failure);
   }
 
+  // Starting a reply opens the keyboard.
+  useEffect(() => {
+    if (!replyingTo) return;
+    // Android keeps the box focused after the keyboard is closed, so reset it first.
+    if (!Keyboard.isVisible()) inputRef.current?.blur();
+    const timer = setTimeout(() => inputRef.current?.focus(), 100);
+    return () => clearTimeout(timer);
+  }, [replyingTo]);
+
   const renderItem = useCallback(
     ({ item }: { item: Message }) => {
       const deleted = Boolean(item.deleted_at);
@@ -901,6 +912,7 @@ export default function Conversation() {
               )}
             </Pressable>
             <TextInput
+            ref={inputRef}
               style={styles.input}
               value={draft}
               onChangeText={setDraft}
