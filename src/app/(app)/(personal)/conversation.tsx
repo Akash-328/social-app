@@ -1,8 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ComponentRef } from 'react';
-import { Keyboard, useWindowDimensions,
+import { AppState, Keyboard, useWindowDimensions,
   ScrollView,
   ActivityIndicator,
   Alert,
@@ -406,22 +406,51 @@ export default function Conversation() {
     );
   }
 
-  async function addMissingMessages() {
-    if (!id) return;
-    try {
-      const fetched = await fetchRecentMessages(id);
-      setMessages((current) => {
-        const known = new Set(current.map((m) => m.id));
-        const missing = fetched.filter((m) => !known.has(m.id));
-        if (missing.length === 0) return current;
-        return [...current, ...missing].sort(
-          (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
-        );
-      });
-    } catch (fetchError) {
-      console.warn('Could not refresh messages:', fetchError);
-    }
-  }
+  // Catch up whenever this chat is on screen again, and every 20 seconds while it is,
+  // in case a live update was missed (app in background, weak network).
+  useFocusEffect(
+    useCallback(() => {
+      if (!id) return;
+      let active = true;
+      const refresh = async () => {
+        if (AppState.currentState !== 'active') return;
+        try {
+          const fetched = await fetchRecentMessages(id);
+          if (!active) return;
+          setMessages((current) => {
+            const mine = current.filter((m) => m.conversation_id === id);
+            const byId = new Map(mine.map((m) => [m.id, m]));
+            // So much was missed that nothing overlaps: start from the newest page.
+            if (!fetched.some((m) => byId.has(m.id))) return fetched.length ? fetched : current;
+            let changed = false;
+            for (const fresh of fetched) {
+              const old = byId.get(fresh.id);
+              const merged = { ...old, ...fresh };
+              if (!old || old.body !== merged.body) {
+                byId.set(fresh.id, merged);
+                changed = true;
+              }
+            }
+            if (!changed) return current;
+            return [...byId.values()].sort(
+              (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+            );
+          });
+          void loadPhotosFor(fetched.map((m) => m.id).filter((m) => !photoUrlsRef.current.has(m)));
+        } catch (fetchError) {
+          console.warn('Could not refresh messages:', fetchError);
+        }
+      };
+      void refresh();
+      const timer = setInterval(refresh, 20_000);
+      const appState = AppState.addEventListener('change', refresh);
+      return () => {
+        active = false;
+        clearInterval(timer);
+        appState.remove();
+      };
+    }, [id])
+  );
 
   async function loadOlderMessages() {
     if (!id || loadingOlderRef.current || !hasMoreMessages || messages.length === 0) return;
@@ -551,7 +580,8 @@ export default function Conversation() {
   const listData = useMemo(() => {
     const known = new Set(messages.map((m) => m.id));
     const waiting = outbox.filter((m) => m.conversation_id === id && !known.has(m.id));
-    return [...messages, ...waiting].reverse() as Message[];
+    // Never draw the previous chat's messages, even for one frame.
+    return [...messages.filter((m) => m.conversation_id === id), ...waiting].reverse() as Message[];
   }, [messages, outbox, id]);
 
   // Put a message into the chat the moment the server accepts it.
