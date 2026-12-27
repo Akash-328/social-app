@@ -304,6 +304,8 @@ function ChatsPage({
           if (saved) {
             setConversations(saved);
             setLoading(false);
+            const photos = saved.map((c) => c.other_avatar_url).filter((v): v is string => Boolean(v));
+            if (photos.length > 0) void ensureAvatars(photos).catch(() => {});
           }
         }
         const fetched = await fetchConversations();

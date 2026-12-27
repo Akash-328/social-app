@@ -44,6 +44,7 @@ import { usePeerPresence } from '../../../lib/presence';
 import { ForwardSheet, MessageInfoSheet } from '../../../components/chat/sheets';
 import { SwipeToReply } from '../../../components/chat/swipe-to-reply';
 import { MORE_REACTIONS, QUICK_REACTIONS, useReactions } from '../../../lib/reactions';
+import { readCache, writeCache } from '../../../lib/cache';
 import { useTyping } from '../../../lib/typing';
 import { statusFor, useMarkRead, useReceipts, type MessageStatus } from '../../../lib/receipts';
 import {
@@ -468,6 +469,14 @@ export default function Conversation() {
 
     (async () => {
       try {
+        // Show the last saved messages at once, then replace them with fresh ones.
+        const saved = await readCache<Message[]>(`messages:${id}`);
+        if (!active) return;
+        if (saved?.length) {
+          setMessages(saved);
+          setLoading(false);
+        }
+
         const loadedMessages = await fetchRecentMessages(id);
         if (!active) return;
 
@@ -689,6 +698,14 @@ export default function Conversation() {
     const timer = setTimeout(() => inputRef.current?.focus(), 100);
     return () => clearTimeout(timer);
   }, [replyingTo]);
+
+  // Keep the saved copy current, including new and deleted messages.
+  useEffect(() => {
+    const own = messages.filter((m) => m.conversation_id === id);
+    if (!id || loading || own.length === 0) return;
+    const timer = setTimeout(() => writeCache(`messages:${id}`, own.slice(-INITIAL_MESSAGE_PAGE)), 500);
+    return () => clearTimeout(timer);
+  }, [id, loading, messages]);
 
   const renderItem = useCallback(
     ({ item }: { item: Message }) => {

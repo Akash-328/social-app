@@ -1,11 +1,14 @@
 
 import type { SpaceType } from './identities';
+import { readCache, writeCache } from './cache';
 import { pickAndCompressPhoto } from './photos';
 import { supabase } from './supabase';
 
 export const BIO_MAX_LENGTH = 140;
 
 const AVATAR_CACHE_TTL_MS = 50 * 60 * 1000;
+
+let savedLinksLoaded: Promise<void> | null = null;
 
 const avatarUrlCache = new Map<
   string,
@@ -71,6 +74,15 @@ export async function createAvatarSignedUrls(
   paths: string[]
 ): Promise<Map<string, string>> {
   const result = new Map<string, string>();
+  // Reuse links saved from the last run, so photos come from the phone's image cache.
+  savedLinksLoaded ??= readCache<[string, { url: string; expiresAt: number }][]>('avatar-links').then(
+    (saved) => {
+      for (const [path, entry] of saved ?? []) {
+        if (!avatarUrlCache.has(path)) avatarUrlCache.set(path, entry);
+      }
+    }
+  );
+  await savedLinksLoaded;
   const now = Date.now();
 
   const uniquePaths = [...new Set(paths.filter(Boolean))];
@@ -118,6 +130,8 @@ export async function createAvatarSignedUrls(
       result.set(path, cached.url);
     }
   }
+
+  if (missingPaths.length > 0) writeCache('avatar-links', [...avatarUrlCache]);
 
   return result;
 }
