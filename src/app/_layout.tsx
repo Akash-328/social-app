@@ -5,6 +5,7 @@ import {
   useFonts,
 } from '@expo-google-fonts/fraunces';
 import { Stack, useRouter, useSegments } from 'expo-router';
+import * as SplashScreen from 'expo-splash-screen';
 import { useEffect } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
@@ -12,6 +13,9 @@ import { PushNotificationRegistrar } from '../components/PushNotificationRegistr
 import { AuthProvider, useAuth } from '../lib/auth';
 import { IdentitiesProvider, useIdentities } from '../lib/identities';
 import { ThemeProvider, useTheme } from '../theme';
+
+// Keep the logo on screen until there is something real to show.
+void SplashScreen.preventAutoHideAsync().catch(() => {});
 
 /**
  * Sends signed-out people to the welcome screen, and signed-in people without
@@ -30,6 +34,10 @@ function AuthGate() {
   const inSetupArea = group === '(setup)';
   const onMandatoryPersonalScreen = inSetupArea && screen === 'personal';
   const loading = authLoading || (session ? identitiesLoading : false);
+
+  useEffect(() => {
+    if (!loading) void SplashScreen.hideAsync().catch(() => {});
+  }, [loading]);
 
   useEffect(() => {
     if (loading) return;

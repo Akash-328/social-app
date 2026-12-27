@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { useAuth } from './auth';
+import { clearCache, readCache, writeCache } from './cache';
 import { supabase } from './supabase';
 
 export type SpaceType = 'personal' | 'public' | 'interest';
@@ -75,19 +76,15 @@ const IdentitiesContext = createContext<IdentitiesState>({
 
 /** Keeps track of every identity the signed-in account owns, across all three spaces. */
 export function IdentitiesProvider({ children }: { children: ReactNode }) {
-  const { session } = useAuth();
+  const { session, loading: authLoading } = useAuth();
   const sessionUserId = session?.user.id ?? null;
   const [identities, setIdentities] = useState<Identity[]>([]);
-  const [loading, setLoading] = useState(true);
+  // Whose identities are in memory. Comparing this with the signed-in user means
+  // there is never a moment where a new session looks like "no profile yet".
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
-    if (!sessionUserId) {
-      setIdentities([]);
-      setLoading(false);
-      return;
-    }
-
-    setLoading(true);
+    if (!sessionUserId) return;
     try {
       // AuthProvider has already attached the session; query directly without
       // forcing another SecureStore session read on every refresh.
@@ -103,15 +100,39 @@ export function IdentitiesProvider({ children }: { children: ReactNode }) {
         console.error('Failed to load identities:', error.message);
         return;
       }
-      if (data) setIdentities(data as Identity[]);
+      if (data) {
+        setIdentities(data as Identity[]);
+        writeCache(`identities:${sessionUserId}`, data);
+      }
     } finally {
-      setLoading(false);
+      setLoadedFor(sessionUserId);
     }
   }, [sessionUserId]);
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    if (authLoading) return;
+    setIdentities([]);
+    setLoadedFor(null);
+    if (!sessionUserId) {
+      void clearCache();
+      return;
+    }
+    let active = true;
+    // Show the saved copy straight away, then check with the server.
+    void readCache<Identity[]>(`identities:${sessionUserId}`).then((saved) => {
+      if (!active) return;
+      if (saved?.length) {
+        setIdentities(saved);
+        setLoadedFor(sessionUserId);
+      }
+      void refresh();
+    });
+    return () => {
+      active = false;
+    };
+  }, [authLoading, sessionUserId, refresh]);
+
+  const loading = authLoading || (sessionUserId !== null && loadedFor !== sessionUserId);
 
   const hasPersonal = identities.some((identity) => identity.space === 'personal');
 

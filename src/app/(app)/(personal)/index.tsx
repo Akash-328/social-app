@@ -37,6 +37,7 @@ import {
 } from '../../../lib/messaging';
 import { createAvatarSignedUrls } from '../../../lib/profile';
 import { createStatus, fetchVisibleStatuses, type Status } from '../../../lib/status';
+import { readCache, writeCache } from '../../../lib/cache';
 import { useUnreadCounts } from '../../../lib/unread';
 import { useTheme } from '../../../theme';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -295,8 +296,18 @@ function ChatsPage({
   const load = useCallback(
     async (showLoading = true) => {
       if (showLoading) setLoading(true);
+      const cacheKey = myIdentity ? `chats:${myIdentity.id}` : null;
       try {
+        if (showLoading && cacheKey) {
+          // Last saved list first, so the screen is never empty while the network answers.
+          const saved = await readCache<ConversationSummary[]>(cacheKey);
+          if (saved) {
+            setConversations(saved);
+            setLoading(false);
+          }
+        }
         const fetched = await fetchConversations();
+        if (cacheKey) writeCache(cacheKey, fetched);
         // Only redraw the list if something actually changed.
         setConversations((previous) =>
           JSON.stringify(previous) === JSON.stringify(fetched) ? previous : fetched
@@ -309,7 +320,7 @@ function ChatsPage({
         if (showLoading) setLoading(false);
       }
     },
-    [ensureAvatars]
+    [ensureAvatars, myIdentity?.id]
   );
 
   useEffect(() => {
