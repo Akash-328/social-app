@@ -20,6 +20,8 @@ import { Keyboard, useWindowDimensions,
 import { useSafeAreaInsets, SafeAreaView } from 'react-native-safe-area-context';
 
 import { ErrorMessage } from '../../../components/basics';
+import { GroupInfo } from '../../../components/chat/group-info';
+import { nameColor, useGroupMembers } from '../../../lib/groups';
 import {
   blockInPersonal,
   respondToRequest,
@@ -28,6 +30,7 @@ import {
 } from '../../../lib/friends';
 import { identityFor, useIdentities } from '../../../lib/identities';
 import {
+  fetchConversations,
   deleteMessageForEveryone,
   fetchMessages,
   fetchPinnedMessages,
@@ -115,6 +118,8 @@ type BubbleProps = {
   mine: boolean;
   photoUrl: string | null | undefined;
   repliedBody: string | undefined;
+  senderName?: string;
+  senderColor?: string;
   highlighted: boolean;
   styles: ChatStyles;
   onOpenMenu: (message: Message, pressY: number) => void;
@@ -128,6 +133,8 @@ const MessageBubble = memo(function MessageBubble({
   mine,
   photoUrl,
   repliedBody,
+  senderName,
+  senderColor,
   highlighted,
   styles,
   onOpenMenu,
@@ -149,6 +156,9 @@ const MessageBubble = memo(function MessageBubble({
         photoUrl ? styles.bubblePhoto : null,
         highlighted ? styles.bubbleHighlight : null,
       ]}>
+      {senderName ? (
+        <Text style={{ color: senderColor, fontSize: 13, fontWeight: '700' }}>{senderName}</Text>
+      ) : null}
       {repliedBody !== undefined && (
         <View style={[styles.replyPreview, mine ? styles.replyPreviewMine : styles.replyPreviewTheirs]}>
           <Text
@@ -279,7 +289,12 @@ export default function Conversation() {
   photoUrlsRef.current = photoUrls;
 
   const title = conversation?.display_title ?? 'Chat';
-  const isGroup = (conversation?.participant_count ?? 0) > 2;
+  const isGroup = Boolean(conversation?.group_name);
+  const group = useGroupMembers(id, isGroup);
+  const memberNames = useMemo(
+    () => new Map(group.members.map((m) => [m.id, m.name])),
+    [group.members]
+  );
   const peerName = peer ? peer.displayName || peer.username : '';
 
   async function loadPhotosFor(messageIds: string[]) {
@@ -741,6 +756,12 @@ export default function Conversation() {
           mine={item.sender_identity_id === myIdentityId}
           photoUrl={deleted ? null : photoUrls.get(item.id)}
           repliedBody={replied ? replied.body : undefined}
+          senderName={
+            isGroup && item.sender_identity_id !== myIdentityId
+              ? (memberNames.get(item.sender_identity_id) ?? 'Former member')
+              : undefined
+          }
+          senderColor={nameColor(item.sender_identity_id)}
           highlighted={highlightedId === item.id}
           styles={styles}
           onOpenMenu={openMenu}
@@ -759,7 +780,7 @@ export default function Conversation() {
         </SwipeToReply>
       );
     },
-    [messagesById, myIdentityId, photoUrls, highlightedId, styles, openMenu, openPhoto, receipts, summaries]
+    [messagesById, myIdentityId, photoUrls, highlightedId, styles, openMenu, openPhoto, receipts, summaries, isGroup, memberNames]
   );
 
   const menuIsPinned = menuMessage ? pinned.some((p) => p.message_id === menuMessage.id) : false;
@@ -1092,7 +1113,7 @@ export default function Conversation() {
         />
       ) : null}
 
-      <Modal visible={profileOpen} animationType="slide" onRequestClose={() => setProfileOpen(false)}>
+      <Modal visible={profileOpen && !isGroup} animationType="slide" onRequestClose={() => setProfileOpen(false)}>
         <SafeAreaView style={styles.profileScreen}>
           <View style={styles.profileHeader}>
             <Pressable onPress={() => setProfileOpen(false)} hitSlop={12} style={styles.backButton}>
@@ -1113,6 +1134,29 @@ export default function Conversation() {
           </View>
         </SafeAreaView>
       </Modal>
+
+      {isGroup && id ? (
+        <GroupInfo
+          visible={profileOpen}
+          conversationId={id}
+          title={conversation?.group_name ?? title}
+          description={group.description}
+          members={group.members}
+          myId={myIdentityId}
+          onClose={() => setProfileOpen(false)}
+          onChanged={() => {
+            void group.reload();
+            void fetchConversations().then((all) => {
+              const found = all.find((c) => c.conversation_id === id);
+              if (found) setConversation(found);
+            });
+          }}
+          onLeft={() => {
+            setProfileOpen(false);
+            router.back();
+          }}
+        />
+      ) : null}
 
       <Modal visible={viewerUrl !== null} transparent animationType="fade" onRequestClose={() => setViewerUrl(null)}>
         <View style={styles.viewerBackdrop}>
