@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
+import { useWindowDimensions,
   ScrollView,
   ActivityIndicator,
   Alert,
@@ -16,7 +16,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets, SafeAreaView } from 'react-native-safe-area-context';
 
 import { ErrorMessage } from '../../../components/basics';
 import {
@@ -113,7 +113,7 @@ type BubbleProps = {
   repliedBody: string | undefined;
   highlighted: boolean;
   styles: ChatStyles;
-  onOpenMenu: (message: Message) => void;
+  onOpenMenu: (message: Message, pressY: number) => void;
   onOpenPhoto: (url: string) => void;
   status?: MessageStatus;
   reactions?: string;
@@ -134,9 +134,11 @@ const MessageBubble = memo(function MessageBubble({
   const deleted = Boolean(message.deleted_at);
 
   return (
+    <View>
     <Pressable
-      onPress={photoUrl ? () => onOpenPhoto(photoUrl) : () => onOpenMenu(message)}
-      onLongPress={() => onOpenMenu(message)}
+      onPress={photoUrl ? () => onOpenPhoto(photoUrl) : undefined}
+      onLongPress={(event) => onOpenMenu(message, event.nativeEvent.pageY)}
+      delayLongPress={250}
       style={[
         styles.bubble,
         mine ? styles.bubbleMine : styles.bubbleTheirs,
@@ -176,12 +178,13 @@ const MessageBubble = memo(function MessageBubble({
           />
         ) : null}
       </Text>
+    </Pressable>
       {reactions ? (
-        <View style={styles.reactionPill}>
+        <View style={[styles.reactionPill, mine ? styles.reactionPillMine : styles.reactionPillTheirs]}>
           <Text style={styles.reactionPillText}>{reactions}</Text>
         </View>
       ) : null}
-    </Pressable>
+    </View>
   );
 });
 
@@ -247,6 +250,9 @@ export default function Conversation() {
   const loadingOlderRef = useRef(false);
   const [pendingJumpId, setPendingJumpId] = useState<string | null>(null);
   const [menuMessage, setMenuMessage] = useState<Message | null>(null);
+  const [menuY, setMenuY] = useState(0);
+  const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
 
   const listRef = useRef<FlatList<Message>>(null);
@@ -531,14 +537,26 @@ export default function Conversation() {
     );
   }, [pendingJumpId, listData]);
 
-  const openMenu = useCallback((message: Message) => {
+  const openMenu = useCallback((message: Message, pressY: number) => {
     if (message.deleted_at) return;
+    setMenuY(pressY);
     setMenuMessage(message);
   }, []);
 
   const openPhoto = useCallback((url: string) => {
     setViewerUrl(url);
   }, []);
+
+  function confirmDelete(message: Message) {
+    setMenuMessage(null);
+    Alert.alert('Delete message?', undefined, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete for me', onPress: () => void handleDeleteForMe(message) },
+      ...(message.sender_identity_id === myIdentityId
+        ? [{ text: 'Delete for everyone', onPress: () => void handleDeleteForEveryone(message) }]
+        : []),
+    ]);
+  }
 
   async function handleTogglePin(message: Message) {
     setMenuMessage(null);
@@ -893,12 +911,52 @@ export default function Conversation() {
         </View>
       </KeyboardAvoidingView>
 
-      <Modal visible={menuMessage !== null} transparent animationType="fade" onRequestClose={() => setMenuMessage(null)}>
+      <Modal
+        visible={menuMessage !== null}
+        transparent
+        statusBarTranslucent
+        navigationBarTranslucent
+        animationType="fade"
+        onRequestClose={() => setMenuMessage(null)}>
         <View style={styles.menuBackdrop}>
           <Pressable style={styles.menuBackdropTap} onPress={() => setMenuMessage(null)} />
-          <View style={styles.menuSheet}>
-            {menuMessage && !menuMessage.deleted_at ? (
-              <View>
+          {menuMessage ? (
+            <>
+              <View style={[styles.actionBar, { paddingTop: insets.top + 6 }]}>
+                <Pressable onPress={() => setMenuMessage(null)} hitSlop={10} accessibilityLabel="Close">
+                  <Ionicons name="arrow-back" size={24} color={colors.ink} />
+                </Pressable>
+                <View style={styles.actionSpacer} />
+                <Pressable
+                  accessibilityLabel="Reply"
+                  hitSlop={10}
+                  onPress={() => {
+                    setReplyingTo(menuMessage);
+                    setMenuMessage(null);
+                  }}>
+                  <Ionicons name="arrow-undo" size={23} color={colors.ink} />
+                </Pressable>
+                <Pressable
+                  accessibilityLabel={menuIsPinned ? 'Unpin' : 'Pin'}
+                  hitSlop={10}
+                  onPress={() => handleTogglePin(menuMessage)}>
+                  <Ionicons name={menuIsPinned ? 'pin-outline' : 'pin'} size={23} color={colors.ink} />
+                </Pressable>
+                <Pressable accessibilityLabel="Delete" hitSlop={10} onPress={() => confirmDelete(menuMessage)}>
+                  <Ionicons name="trash" size={23} color={colors.ink} />
+                </Pressable>
+              </View>
+
+              <View
+                style={[
+                  styles.emojiBar,
+                  {
+                    top: Math.max(
+                      insets.top + 64,
+                      Math.min(menuY - 80, windowHeight - (showAllEmoji ? 300 : 80) - insets.bottom)
+                    ),
+                  },
+                ]}>
                 <View style={styles.reactionRow}>
                   {[...QUICK_REACTIONS, '+'].map((emoji) => (
                     <Pressable
@@ -916,7 +974,7 @@ export default function Conversation() {
                   ))}
                 </View>
                 {showAllEmoji ? (
-                  <ScrollView style={{ maxHeight: 180 }} contentContainerStyle={styles.reactionGrid}>
+                  <ScrollView style={{ maxHeight: 220 }} contentContainerStyle={styles.reactionGrid}>
                     {MORE_REACTIONS.map((emoji) => (
                       <Pressable
                         key={emoji}
@@ -931,37 +989,8 @@ export default function Conversation() {
                   </ScrollView>
                 ) : null}
               </View>
-            ) : null}
-            <Pressable
-              style={styles.menuItem}
-              onPress={() => {
-                if (menuMessage) setReplyingTo(menuMessage);
-                setMenuMessage(null);
-              }}>
-              <Ionicons name="arrow-undo-outline" size={20} color={colors.ink} />
-              <Text style={styles.menuItemText}>Reply</Text>
-            </Pressable>
-            <Pressable style={styles.menuItem} onPress={() => menuMessage && handleTogglePin(menuMessage)}>
-              <Ionicons name={menuIsPinned ? 'pin-outline' : 'pin'} size={20} color={colors.ink} />
-              <Text style={styles.menuItemText}>{menuIsPinned ? 'Unpin' : 'Pin'}</Text>
-            </Pressable>
-            <Pressable style={styles.menuItem} onPress={() => menuMessage && handleDeleteForMe(menuMessage)}>
-              <Ionicons name="trash-outline" size={20} color="#d32f2f" />
-              <Text style={[styles.menuItemText, styles.menuItemDestructive]}>Delete for me</Text>
-            </Pressable>
-            {menuIsMine && (
-              <Pressable
-                style={styles.menuItem}
-                onPress={() => menuMessage && handleDeleteForEveryone(menuMessage)}>
-                <Ionicons name="trash" size={20} color="#d32f2f" />
-                <Text style={[styles.menuItemText, styles.menuItemDestructive]}>Delete for everyone</Text>
-              </Pressable>
-            )}
-            <Pressable style={styles.menuItem} onPress={() => setMenuMessage(null)}>
-              <Ionicons name="close" size={20} color={colors.ink} />
-              <Text style={styles.menuItemText}>Cancel</Text>
-            </Pressable>
-          </View>
+            </>
+          ) : null}
         </View>
       </Modal>
 
@@ -1153,39 +1182,46 @@ function createStyles(colors: Palette) {
     },
     sendButtonDisabled: { opacity: 0.45 },
     sendButtonPressed: { opacity: 0.85 },
-    menuBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: '#00000066' },
-    menuBackdropTap: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
-    menuSheet: {
-      backgroundColor: colors.background,
-      borderTopLeftRadius: 20,
-      borderTopRightRadius: 20,
-      paddingVertical: 8,
-    },
-    menuItem: {
+    menuBackdrop: { flex: 1, backgroundColor: '#00000066' },
+    actionBar: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 16,
-      paddingVertical: 15,
-      paddingHorizontal: 24,
+      gap: 26,
+      paddingHorizontal: 16,
+      paddingBottom: 12,
+      backgroundColor: colors.background,
     },
+    actionSpacer: { flex: 1 },
+    emojiBar: {
+      position: 'absolute',
+      alignSelf: 'center',
+      width: 328,
+      maxWidth: '96%',
+      paddingHorizontal: 4,
+      borderRadius: 28,
+      backgroundColor: colors.surface,
+      elevation: 8,
+    },
+    menuBackdropTap: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
     reactionRow: { flexDirection: 'row', justifyContent: 'space-around', paddingVertical: 6 },
     reactionGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center' },
     reactionChoice: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
     reactionChosen: { backgroundColor: colors.border },
     reactionEmoji: { fontSize: 26, color: colors.ink },
     reactionPill: {
-      alignSelf: 'flex-start',
-      marginTop: 4,
-      paddingHorizontal: 8,
-      paddingVertical: 2,
+      marginTop: -7,
+      marginBottom: 2,
+      paddingHorizontal: 7,
+      paddingVertical: 1,
       borderRadius: 12,
       backgroundColor: colors.surface,
-      borderWidth: 1,
-      borderColor: colors.border,
+      borderWidth: 1.5,
+      borderColor: colors.background,
+      elevation: 2,
     },
+    reactionPillMine: { alignSelf: 'flex-end', marginRight: 10 },
+    reactionPillTheirs: { alignSelf: 'flex-start', marginLeft: 10 },
     reactionPillText: { fontSize: 14, color: colors.ink },
-    menuItemText: { fontSize: 16, color: colors.ink },
-    menuItemDestructive: { color: '#d32f2f' },
     profileScreen: { flex: 1, backgroundColor: colors.background },
     profileHeader: {
       flexDirection: 'row',
