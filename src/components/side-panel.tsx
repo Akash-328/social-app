@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Animated, Dimensions, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { setFeedback, useFeedback } from '../lib/feedback';
 import { useAuth } from '../lib/auth';
 import { supabase } from '../lib/supabase';
 import { spacing, useTheme } from '../theme';
@@ -24,6 +25,7 @@ export function SidePanel({ visible, onClose }: { visible: boolean; onClose: () 
   const [loggingOut, setLoggingOut] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   // null until loaded, so the switch never shows a wrong value.
+  const feedback = useFeedback();
   const [showLastSeen, setShowLastSeen] = useState<boolean | null>(null);
   const translateX = useRef(new Animated.Value(-PANEL_WIDTH)).current;
   const [mounted, setMounted] = useState(visible);
@@ -166,6 +168,14 @@ export function SidePanel({ visible, onClose }: { visible: boolean; onClose: () 
           <Text style={{ color: colors.muted, fontSize: 13 }}>
             When off, you can’t see other people’s either.
           </Text>
+
+          <Text style={[styles.sectionLabel, { color: colors.muted }]}>Chat feedback</Text>
+          {([['sounds', 'Chat sounds'], ['vibration', 'Vibration']] as const).map(([key, label]) => (
+            <View key={key} style={{ flexDirection: 'row', alignItems: 'center', minHeight: 48 }}>
+              <Text style={{ flex: 1, color: colors.ink, fontSize: 15, fontWeight: '600' }}>{label}</Text>
+              <Switch value={feedback[key]} onValueChange={(value) => setFeedback({ [key]: value })} />
+            </View>
+          ))}
 
           <View style={styles.spacer} />
 

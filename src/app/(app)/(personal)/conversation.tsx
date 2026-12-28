@@ -44,6 +44,7 @@ import {
 } from '../../../lib/messaging';
 import { usePeerPresence } from '../../../lib/presence';
 import { Appear, DateSeparator, MessageSkeleton, ReactionPill, SendButton } from '../../../components/ui/chat-motion';
+import { playSound } from '../../../lib/feedback';
 import { tapFeedback } from '../../../lib/haptics';
 import { BigEmoji, isLoneEmoji } from '../../../components/ui/big-emoji';
 import { ChatPhoto } from '../../../components/chat/chat-photo';
@@ -752,6 +753,7 @@ export default function Conversation() {
     setError(null);
     // It shows in the chat at once and leaves the phone when there is a connection.
     tapFeedback();
+    playSound('sent');
     queueMessage(id, myIdentityId, text, replyingTo?.id ?? null);
     setDraft('');
     setReplyingTo(null);
@@ -920,6 +922,19 @@ export default function Conversation() {
     isGroup,
     enabled: !showPeerBanner,
   });
+
+  // A blip when someone starts typing, and a chime for each new message here.
+  const someoneTyping = typingLabel !== null;
+  useEffect(() => {
+    if (someoneTyping) playSound('typing');
+  }, [someoneTyping]);
+  const incoming = listData.find((m) => m.sender_identity_id !== myIdentityId && !m.is_system);
+  const chimed = useRef<string | null>(null);
+  useEffect(() => {
+    if (!incoming || !myIdentityId || chimed.current === incoming.id) return;
+    chimed.current = incoming.id;
+    if (Date.parse(incoming.created_at) > openedAt) playSound('received');
+  }, [incoming?.id, myIdentityId, openedAt]);
 
   return (
     <SafeAreaView style={styles.screen}>
