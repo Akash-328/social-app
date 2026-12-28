@@ -11,6 +11,7 @@ import {
   TextButton,
   Title,
 } from '../../components/basics';
+import { formatWait, useAttemptLimit } from '../../lib/attempt-limit';
 import { friendlyAuthError } from '../../lib/auth';
 import { supabase } from '../../lib/supabase';
 
@@ -22,8 +23,11 @@ export default function SignUp() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const { secondsLeft, recordAttempt } = useAttemptLimit('limit.signup');
 
   async function handleSignUp() {
+    if (loading || secondsLeft > 0) return;
+
     const cleanEmail = email.trim().toLowerCase();
 
     if (!EMAIL_PATTERN.test(cleanEmail)) {
@@ -42,6 +46,9 @@ export default function SignUp() {
         email: cleanEmail,
         password,
       });
+
+      // A lost connection does not count as an attempt.
+      if (signUpError?.name !== 'AuthRetryableFetchError') await recordAttempt();
 
       if (signUpError) {
         setError(friendlyAuthError(signUpError, 'sign-up'));
@@ -89,10 +96,16 @@ export default function SignUp() {
           editable={!loading}
         />
         <ErrorMessage message={error} />
+        {loading && <Body muted>Creating your account. This may take a few seconds…</Body>}
       </View>
 
       <View style={styles.actions}>
-        <Button title="Create account" onPress={handleSignUp} loading={loading} />
+        <Button
+          title={secondsLeft > 0 ? `Try again in ${formatWait(secondsLeft)}` : 'Create account'}
+          onPress={handleSignUp}
+          loading={loading}
+          disabled={secondsLeft > 0}
+        />
         <TextButton title="I already have an account" onPress={() => router.replace('/log-in')} />
       </View>
     </Screen>
