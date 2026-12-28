@@ -41,6 +41,7 @@ import { readCache, writeCache } from '../../../lib/cache';
 import { PhotoStoryComposer } from '../../../components/status/photo-composer';
 import { StoryViewer } from '../../../components/status/story-viewer';
 import { pickStoryPhoto, readSeen, saveSeen, storyPhotoUrls } from '../../../lib/stories';
+import { ChatListSkeleton, EmptyState } from '../../../components/ui/chat-list-states';
 import { useUnreadCounts } from '../../../lib/unread';
 import { socialYellow, useTheme } from '../../../theme';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -609,6 +610,11 @@ function ChatsPage({
       pull.value = withSpring(open ? TRAY_HEIGHT : 0, { ...spring, velocity: e.velocityY });
     });
   const [search, setSearch] = useState('');
+  const { titleFont } = useTheme();
+  const ripple = { color: colors.surface, borderless: true, radius: 24 };
+  useEffect(() => {
+    if (myIdentity?.avatar_url) void ensureAvatars([myIdentity.avatar_url]).catch(() => {});
+  }, [myIdentity?.avatar_url, ensureAvatars]);
 
   async function handleStartGroup() {
     if (!groupName.trim() || !groupUsernames.trim()) return;
@@ -641,21 +647,21 @@ function ChatsPage({
           <View style={styles.pageHeader}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
               <MenuButton />
-              <Text style={[styles.pageTitle, { color: colors.ink }]}>Chats</Text>
+              <Text style={[styles.pageTitle, { color: colors.ink, fontFamily: titleFont }]}>Chats</Text>
               {stack}
             </View>
             <View style={styles.headerIcons}>
-              <Pressable onPress={() => void load()} hitSlop={10} style={styles.headerIconButton}>
+              <Pressable onPress={() => void load()} android_ripple={ripple} accessibilityLabel="Refresh chats" style={styles.headerIconButton}>
                 <Ionicons name="refresh" size={22} color={colors.ink} />
               </Pressable>
-              <Pressable onPress={onOpenFriends} hitSlop={10} style={styles.headerIconButton}>
+              <Pressable onPress={onOpenFriends} android_ripple={ripple} accessibilityLabel="Friends" style={styles.headerIconButton}>
                 <Ionicons name="people-outline" size={24} color={colors.ink} />
                 {requestCount > 0 ? (
                   <View
                     style={{
                       position: 'absolute',
-                      top: -4,
-                      right: -6,
+                      top: 4,
+                      right: 2,
                       minWidth: 17,
                       height: 17,
                       borderRadius: 9,
@@ -669,6 +675,13 @@ function ChatsPage({
                     </Text>
                   </View>
                 ) : null}
+              </Pressable>
+              <Pressable onPress={onOpenProfile} android_ripple={ripple} accessibilityLabel="My profile" style={styles.headerIconButton}>
+                <Avatar
+                  label={myIdentity?.display_name || myIdentity?.username || 'Me'}
+                  size={32}
+                  photoUrl={myIdentity?.avatar_url ? photoUrls.get(myIdentity.avatar_url) : undefined}
+                />
               </Pressable>
             </View>
           </View>
@@ -701,9 +714,17 @@ function ChatsPage({
           ) : null}
         </View>
         {loading ? (
-          <ActivityIndicator color={colors.ink} />
+          <ChatListSkeleton />
         ) : conversations.length === 0 ? (
-          <Body muted>No chats yet. Tap the people icon to add a friend, or the chat button to start one.</Body>
+          <EmptyState
+            title="No chats yet"
+            message="Add a friend and say hello."
+            action="Add friend"
+            onAction={() => router.push('/add-friend')}
+          />
+        ) : search.trim() &&
+          !conversations.some((c) => c.display_title.toLowerCase().includes(search.trim().toLowerCase())) ? (
+          <EmptyState title="No matches" message="No chat has that name." />
         ) : (
           conversations
             .filter((c) => c.display_title.toLowerCase().includes(search.trim().toLowerCase()))
@@ -717,7 +738,7 @@ function ChatsPage({
                   style={({ pressed }) => [styles.chatRow, pressed && Platform.OS === 'ios' && { backgroundColor: colors.surface }]}>
                   <Avatar
                     label={conversation.display_title}
-                    size={54}
+                    size={56}
                     photoUrl={conversation.other_avatar_url ? photoUrls.get(conversation.other_avatar_url) : undefined}
                   />
                   <View style={styles.chatRowInfo}>
@@ -757,7 +778,8 @@ function ChatsPage({
 
       <Pressable
         onPress={() => setNewChatOpen(true)}
-        style={[styles.fab, { backgroundColor: colors.accent }]}>
+        accessibilityLabel="New chat"
+        style={({ pressed }) => [styles.fab, { backgroundColor: colors.accent, transform: [{ scale: pressed ? 0.92 : 1 }] }]}>
         <Ionicons name="chatbubble-ellipses" size={26} color={colors.onAccent} />
       </Pressable>
 
@@ -843,8 +865,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     marginBottom: 8,
   },
-  headerIcons: { flexDirection: 'row', gap: 8 },
-  headerIconButton: { padding: 4 },
+  headerIcons: { flexDirection: 'row' },
+  headerIconButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   statusRow: { paddingVertical: 4, flexGrow: 0, height: TRAY_HEIGHT },
   statusItem: { alignItems: 'center', width: 68, gap: 4, marginHorizontal: 4 },
   statusPlus: {
@@ -866,7 +888,7 @@ const styles = StyleSheet.create({
   chatLine: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   badge: { minWidth: 22, height: 22, borderRadius: 11, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center' },
   badgeText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
-  chatRow: { flexDirection: 'row', alignItems: 'center', gap: 14, height: 74, marginHorizontal: -16, paddingHorizontal: 16 },
+  chatRow: { flexDirection: 'row', alignItems: 'center', gap: 16, height: 72, marginHorizontal: -16, paddingHorizontal: 16 },
   chatRowInfo: { flex: 1, gap: 5 },
   chatName: { flex: 1, fontSize: 16.5, fontWeight: '600' },
   chatPreview: { flex: 1, fontSize: 14.5 },

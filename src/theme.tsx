@@ -152,6 +152,11 @@ const personalDark: typeof personalLight = {
   wallpaper: '#10141F',
 };
 
+/** Personal colours for things drawn outside it, such as the tab bar. */
+export function personalColors(scheme: 'light' | 'dark') {
+  return scheme === 'dark' ? personalDark : personalLight;
+}
+
 /** The Personal space's colours and title font, applied to everything inside it. */
 export function PersonalTheme({ children }: { children: ReactNode }) {
   const theme = useTheme();

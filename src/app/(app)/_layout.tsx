@@ -9,14 +9,15 @@ import { usePresenceHeartbeat } from '../../lib/presence';
 import { useAuth } from '../../lib/auth';
 import { useOutboxSender } from '../../lib/outbox';
 import { SidePanel } from '../../components/side-panel';
-import { useTheme } from '../../theme';
+import { personalColors, useTheme } from '../../theme';
+import { View } from 'react-native';
 
 export const unstable_settings = {
   initialRouteName: '(personal)',
 };
 
 export default function AppTabs() {
-  const { colors } = useTheme();
+  const { colors, scheme } = useTheme();
   const [panelOpen, setPanelOpen] = useState(false);
   useDeliveryReceipts();
   const { session: outboxSession } = useAuth();
@@ -25,6 +26,8 @@ export default function AppTabs() {
 
   const segments = useSegments() as string[];
   const inChat = segments.includes('conversation');
+  const inPersonal = !segments.includes('(public)') && !segments.includes('(interest)');
+  const own = personalColors(scheme);
 
   return (
     <OpenMenuContext.Provider value={() => setPanelOpen(true)}>
@@ -32,9 +35,10 @@ export default function AppTabs() {
         screenOptions={{
           headerShown: false,
           tabBarHideOnKeyboard: true,
+          // Personal brings its own surface to the bar while you are in it.
           tabBarStyle: {
-            backgroundColor: colors.background,
-            borderTopColor: colors.border,
+            backgroundColor: inPersonal ? own.background : colors.background,
+            borderTopColor: inPersonal ? own.border : colors.border,
             display: inChat ? 'none' : 'flex',
           },
           tabBarActiveTintColor: colors.ink,
@@ -45,13 +49,19 @@ export default function AppTabs() {
           name="(personal)"
           options={{
             title: 'Personal',
-            tabBarActiveTintColor: colors.personal,
+            tabBarActiveTintColor: own.personal,
             tabBarIcon: ({ focused, size }) => (
-              <Ionicons
-                name="people"
-                size={size}
-                color={focused ? colors.personal : colors.muted}
-              />
+              <View
+                style={{
+                  width: 56,
+                  height: 28,
+                  borderRadius: 14,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  backgroundColor: focused ? own.surface : 'transparent',
+                }}>
+                <Ionicons name="people" size={Math.min(size, 24)} color={focused ? own.personal : colors.muted} />
+              </View>
             ),
           }}
         />
