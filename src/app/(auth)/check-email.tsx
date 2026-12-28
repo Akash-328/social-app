@@ -64,7 +64,11 @@ export default function CheckEmail() {
           />
         ) : null}
         <Button title="Go to log in" onPress={() => router.replace('/log-in')} />
-        <TextButton title="Use a different email" onPress={() => router.replace('/sign-up')} />
+        {wait > 0 ? (
+          <Body muted>You can use a different email in {formatWait(wait)}</Body>
+        ) : (
+          <TextButton title="Use a different email" onPress={() => router.replace('/sign-up')} />
+        )}
       </View>
     </Screen>
   );
