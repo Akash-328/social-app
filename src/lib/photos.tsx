@@ -5,6 +5,7 @@ import * as ImageManipulator from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import * as MediaLibrary from 'expo-media-library/legacy';
 
+import { keepSentPhoto } from './media';
 import { supabase } from './supabase';
 
 export const MAX_PHOTO_BYTES = 5 * 1024 * 1024; // 5 MB, matches the storage bucket's own limit
@@ -110,7 +111,27 @@ export async function pickAndSendPhoto(
   if (rpcError) {
     return { messageId: null, error: rpcError.message || 'Could not send that photo.' };
   }
-  return { messageId: data as string, error: null };
+  const messageId = data as string;
+  const sentUri = picked.photo.uri;
+  if (sentUri) {
+    await keepSentPhoto(messageId, sentUri);
+    // A tiny blurry preview for the others to see before they download.
+    try {
+      const tiny = await ImageManipulator.manipulateAsync(sentUri, [{ resize: { width: 24 } }], {
+        compress: 0.4,
+        format: ImageManipulator.SaveFormat.JPEG,
+        base64: true,
+      });
+      await supabase.rpc('set_photo_preview', {
+        p_message_id: messageId,
+        p_preview: tiny.base64,
+        p_byte_size: picked.photo.arrayBuffer.byteLength,
+      });
+    } catch (e) {
+      console.warn('Could not add a photo preview:', e);
+    }
+  }
+  return { messageId, error: null };
 }
 
 export async function fetchAttachment(
@@ -152,8 +173,10 @@ export async function savePhotoToGallery(url: string): Promise<{ error: string |
   }
 
   try {
-    const localPath = `${FileSystem.cacheDirectory}${Date.now()}.jpg`;
-    const { uri } = await FileSystem.downloadAsync(url, localPath);
+    // A photo already saved in the app needs no download.
+    const uri = url.startsWith('file:')
+      ? url
+      : (await FileSystem.downloadAsync(url, `${FileSystem.cacheDirectory}${Date.now()}.jpg`)).uri;
     await MediaLibrary.saveToLibraryAsync(uri);
     return { error: null };
   } catch (e) {

@@ -4,6 +4,8 @@ import * as SecureStore from 'expo-secure-store';
 import * as SQLite from 'expo-sqlite';
 import { Platform } from 'react-native';
 
+import { clearPhotos } from './media';
+
 /**
  * Copies of chats and unsent messages, kept in an encrypted database on the phone.
  * The key lives in the phone's secure storage. (Expo Go and web do not encrypt.)
@@ -90,6 +92,7 @@ export function writeCache(key: string, value: unknown): void {
 
 /** Used on sign-out so the next person never sees the previous one's chats. */
 export async function clearCache(): Promise<void> {
+  if (Platform.OS !== 'web') clearPhotos();
   try {
     if (!web) await (await database()).runAsync('DELETE FROM kv');
     const keys = await AsyncStorage.getAllKeys();

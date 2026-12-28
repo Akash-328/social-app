@@ -43,6 +43,8 @@ import {
   type PinnedMessage,
 } from '../../../lib/messaging';
 import { usePeerPresence } from '../../../lib/presence';
+import { ChatPhoto } from '../../../components/chat/chat-photo';
+import { removePhoto } from '../../../lib/media';
 import { ForwardSheet, MessageInfoSheet } from '../../../components/chat/sheets';
 import { SwipeToReply } from '../../../components/chat/swipe-to-reply';
 import { MORE_REACTIONS, QUICK_REACTIONS, useReactions } from '../../../lib/reactions';
@@ -147,13 +149,12 @@ const MessageBubble = memo(function MessageBubble({
   return (
     <View>
     <Pressable
-      onPress={photoUrl ? () => onOpenPhoto(photoUrl) : undefined}
       onLongPress={(event) => onOpenMenu(message, event.nativeEvent.pageY)}
       delayLongPress={250}
       style={[
         styles.bubble,
         mine ? styles.bubbleMine : styles.bubbleTheirs,
-        photoUrl ? styles.bubblePhoto : null,
+        !deleted && (photoUrl || message.body === '📷 Photo') ? styles.bubblePhoto : null,
         highlighted ? styles.bubbleHighlight : null,
       ]}>
       {senderName ? (
@@ -173,8 +174,12 @@ const MessageBubble = memo(function MessageBubble({
           ↪ Forwarded
         </Text>
       ) : null}
-      {photoUrl ? (
-        <Image source={{ uri: photoUrl }} style={styles.photo} resizeMode="cover" />
+      {!deleted && (photoUrl || message.body === '📷 Photo') ? (
+        <ChatPhoto
+          messageId={message.id}
+          onOpen={onOpenPhoto}
+          onLongPress={(pressY) => onOpenMenu(message, pressY)}
+        />
       ) : (
         <Text
           style={[
@@ -693,6 +698,7 @@ export default function Conversation() {
   }
 
   async function handleDeleteForMe(message: Message) {
+    removePhoto(message.id);
     setMenuMessage(null);
     const { error: hideError } = await hideMessageForMe(message.id);
     if (hideError) {
@@ -795,6 +801,11 @@ export default function Conversation() {
     const timer = setTimeout(() => writeCache(`messages:${id}`, own.slice(-INITIAL_MESSAGE_PAGE)), 500);
     return () => clearTimeout(timer);
   }, [id, loading, messages]);
+
+  // Deleted for everyone: drop the copy saved on this phone too.
+  useEffect(() => {
+    for (const m of messages) if (m.deleted_at) removePhoto(m.id);
+  }, [messages]);
 
   const renderItem = useCallback(
     ({ item }: { item: Message }) => {
@@ -1325,7 +1336,6 @@ function createStyles(colors: Palette) {
     bubbleTextTheirs: { color: colors.ink },
     bubbleTextDeleted: { fontStyle: 'italic', opacity: 0.7 },
     bubblePhoto: { padding: 3 },
-    photo: { width: 230, height: 230, borderRadius: 15 },
     photoPlaceholder: {
       width: 230,
       height: 230,
