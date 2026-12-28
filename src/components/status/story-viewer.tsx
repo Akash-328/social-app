@@ -1,8 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Image, Modal, PanResponder, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Alert, Animated, Image, Keyboard, Modal, Platform, PanResponder, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { deleteStory, fetchViewers, replyToStory, viewStory, type Viewer } from '../../lib/stories';
 import type { Status } from '../../lib/status';
 
 const DURATION = 5_000;
@@ -12,12 +13,16 @@ export function StoryViewer({
   groups,
   start,
   photoUrls,
+  myIdentityId,
+  onDeleted,
   onSeen,
   onClose,
 }: {
   groups: Status[][];
   start: number;
   photoUrls: Map<string, string>;
+  myIdentityId: string | undefined;
+  onDeleted: () => void;
   onSeen: (statusId: string) => void;
   onClose: () => void;
 }) {
@@ -28,6 +33,28 @@ export function StoryViewer({
   const [paused, setPaused] = useState(false);
   const progress = useRef(new Animated.Value(0)).current;
   const spent = useRef(0);
+  const [viewers, setViewers] = useState<Viewer[]>([]);
+  const [listOpen, setListOpen] = useState(false);
+  const [typing, setTyping] = useState(false);
+  const [reply, setReply] = useState('');
+  const [notice, setNotice] = useState('');
+  const [keyboard, setKeyboard] = useState(0);
+
+  // A full-screen window does not move for the keyboard by itself.
+  useEffect(() => {
+    const shown = Keyboard.addListener('keyboardDidShow', (e) =>
+      // Android reports the height without the navigation bar.
+      setKeyboard(e.endCoordinates.height + (Platform.OS === 'android' ? insets.bottom : 0))
+    );
+    const hidden = Keyboard.addListener('keyboardDidHide', () => {
+      setKeyboard(0);
+      setTyping(false);
+    });
+    return () => {
+      shown.remove();
+      hidden.remove();
+    };
+  }, [insets.bottom]);
 
   const stories = groups[position.group] ?? [];
   const story = stories[position.index];
@@ -56,6 +83,19 @@ export function StoryViewer({
     progress.setValue(0);
     setReady(!story.media_path);
     onSeen(story.id);
+    setViewers([]);
+    setListOpen(false);
+    setTyping(false);
+    setReply('');
+    setNotice('');
+    if (story.author_identity_id === myIdentityId) {
+      const id = story.id;
+      void fetchViewers(id)
+        .then((list) => setViewers(list))
+        .catch(() => setNotice('Could not load viewers.'));
+    } else {
+      void viewStory(story.id);
+    }
     // Fetch the next photo early so tapping forward feels instant.
     const next = stories[position.index + 1] ?? groups[position.group + 1]?.[0];
     const nextUrl = next?.media_path ? photoUrls.get(next.media_path) : undefined;
@@ -64,7 +104,7 @@ export function StoryViewer({
 
   // The timer runs only once the story is visible and not held.
   useEffect(() => {
-    if (!ready || paused) return;
+    if (!ready || paused || typing || listOpen) return;
     const animation = Animated.timing(progress, {
       toValue: 1,
       duration: DURATION * (1 - spent.current),
@@ -75,7 +115,7 @@ export function StoryViewer({
     return () => {
       progress.stopAnimation((value) => (spent.current = value));
     };
-  }, [ready, paused, story?.id]);
+  }, [ready, paused, typing, listOpen, story?.id]);
 
   const close = useRef(onClose);
   close.current = onClose;
@@ -90,6 +130,41 @@ export function StoryViewer({
   ).current;
 
   if (!story) return null;
+  const isMine = story.author_identity_id === myIdentityId;
+
+  async function react(emoji: string) {
+    const error = await viewStory(story.id, emoji);
+    setNotice(error ? 'Could not send that reaction.' : `${emoji} sent`);
+  }
+
+  async function sendReply() {
+    const text = reply.trim();
+    if (!text) return;
+    setReply('');
+    const error = await replyToStory(story, text);
+    if (error) setReply(text);
+    setNotice(error ?? 'Reply sent');
+  }
+
+  function confirmDelete() {
+    setPaused(true);
+    Alert.alert('Delete this story?', undefined, [
+      { text: 'Cancel', style: 'cancel', onPress: () => setPaused(false) },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          const error = await deleteStory(story);
+          if (error) {
+            setPaused(false);
+            return Alert.alert('My status', error);
+          }
+          onDeleted();
+          onClose();
+        },
+      },
+    ], { onDismiss: () => setPaused(false) });
+  }
   const name = story.author_display_name || story.author_username;
 
   return (
@@ -157,10 +232,58 @@ export function StoryViewer({
         </View>
 
         {story.media_path && story.body ? (
-          <Text pointerEvents="none" style={[styles.caption, { paddingBottom: insets.bottom + 20 }]}>
+          <Text pointerEvents="none" style={[styles.caption, { bottom: insets.bottom + (isMine ? 60 : 116) }]}>
             {story.body}
           </Text>
         ) : null}
+
+        <View pointerEvents="box-none" style={[styles.actions, { paddingBottom: (keyboard || insets.bottom) + 10 }]}>
+          {notice ? <Text style={styles.notice}>{notice}</Text> : null}
+          {isMine ? (
+            <>
+              {listOpen
+                ? viewers.map((v) => (
+                    <Text key={v.identity_id} style={styles.viewer}>
+                      {v.reaction ?? '👁'}  {v.name}
+                    </Text>
+                  ))
+                : null}
+              <View style={styles.row}>
+                <Pressable onPress={() => setListOpen((open) => !open)} hitSlop={10}>
+                  <Text style={styles.name}>👁 Seen by {viewers.length}</Text>
+                </Pressable>
+                <Pressable onPress={confirmDelete} hitSlop={12} accessibilityLabel="Delete story">
+                  <Ionicons name="trash-outline" size={24} color="#fff" />
+                </Pressable>
+              </View>
+            </>
+          ) : (
+            <>
+              <View style={styles.row}>
+                {['❤️', '😂', '😮', '😢', '👏', '🔥'].map((emoji) => (
+                  <Pressable key={emoji} onPress={() => void react(emoji)} hitSlop={8}>
+                    <Text style={styles.emoji}>{emoji}</Text>
+                  </Pressable>
+                ))}
+              </View>
+              <View style={styles.row}>
+                <TextInput
+                  value={reply}
+                  onChangeText={setReply}
+                  onFocus={() => setTyping(true)}
+                  onBlur={() => setTyping(false)}
+                  placeholder="Reply…"
+                  placeholderTextColor="#ffffff99"
+                  maxLength={500}
+                  style={styles.input}
+                />
+                <Pressable onPress={() => void sendReply()} hitSlop={10} accessibilityLabel="Send reply">
+                  <Ionicons name="send" size={22} color="#fff" />
+                </Pressable>
+              </View>
+            </>
+          )}
+        </View>
       </View>
     </Modal>
   );
@@ -177,5 +300,11 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center' },
   name: { color: '#fff', fontWeight: '700', fontSize: 15 },
   time: { color: '#ffffffaa', fontSize: 12 },
-  caption: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 20, paddingTop: 12, color: '#fff', fontSize: 16, textAlign: 'center', backgroundColor: '#00000080' },
+  actions: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 16, gap: 10 },
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  emoji: { fontSize: 28 },
+  input: { flex: 1, color: '#fff', borderWidth: 1, borderColor: '#ffffff66', borderRadius: 22, paddingHorizontal: 16, paddingVertical: 8 },
+  notice: { color: '#fff', textAlign: 'center', fontWeight: '700' },
+  viewer: { color: '#fff', fontSize: 15 },
+  caption: { position: 'absolute', left: 0, right: 0, paddingHorizontal: 20, paddingTop: 12, color: '#fff', fontSize: 16, textAlign: 'center', backgroundColor: '#00000080' },
 });

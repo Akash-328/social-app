@@ -1,9 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useMemo, useCallback, useEffect, useRef, useState } from 'react';
+import { type ComponentRef, useMemo, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Animated,
   Image,
   KeyboardAvoidingView,
   Modal,
@@ -133,10 +134,19 @@ function Avatar({
 }
 
 /** A horizontal row of status bubbles, WhatsApp/Telegram-style. */
+// Avatar, ring and name need this much room.
+const TRAY_HEIGHT = 108;
+
 function StatusRow({
   onOpenComposer,
   onOpenProfile,
+  scrollY,
+  onExpand,
+  renderLayout,
 }: {
+  scrollY: Animated.Value;
+  onExpand: () => void;
+  renderLayout: (stack: React.ReactNode, tray: React.ReactNode) => React.ReactNode;
   onOpenComposer: () => void;
   onOpenProfile: () => void;
 }) {
@@ -230,50 +240,82 @@ function StatusRow({
 
   return (
     <>
-      <ScrollView
-        horizontal
-        nestedScrollEnabled
-        directionalLockEnabled
-        showsHorizontalScrollIndicator={false}
-        style={styles.statusRow}
-      >
-        <Pressable onPress={handleOwnPress} onLongPress={addStatus} style={styles.statusItem}>
-          <View>
-            <Avatar label={myIdentity?.display_name || myIdentity?.username || 'Me'} size={56} ringColor={mine ? colors.personal : undefined} photoUrl={myPhotoUrl} />
-            <Pressable
-              onPress={addStatus}
-              hitSlop={8}
-              accessibilityLabel="Add status"
-              style={[styles.statusPlus, { backgroundColor: colors.personal, borderColor: colors.background }]}>
-              <Ionicons name="add" size={12} color="#ffffff" />
-            </Pressable>
-          </View>
-          <Text style={[styles.statusLabel, { color: colors.muted }]}>My status</Text>
-        </Pressable>
+      {renderLayout(
+        groups.length > 0 ? (
+          <Animated.View
+            style={{
+              opacity: scrollY.interpolate({ inputRange: [TRAY_HEIGHT * 0.5, TRAY_HEIGHT], outputRange: [0, 1], extrapolate: 'clamp' }),
+              transform: [{ translateY: scrollY.interpolate({ inputRange: [TRAY_HEIGHT * 0.5, TRAY_HEIGHT], outputRange: [14, 0], extrapolate: 'clamp' }) }],
+            }}>
+          <Pressable onPress={onExpand} accessibilityLabel="Show stories" style={{ flexDirection: 'row' }}>
+            {[...(mine ? [mine] : []), ...others].slice(0, 3).map((group, index) => (
+              <View key={group[0].author_identity_id} style={{ marginLeft: index ? -12 : 0, zIndex: 3 - index }}>
+                <Avatar
+                  label={group[0].author_display_name || group[0].author_username}
+                  size={30}
+                  ringColor={group.every((s) => seen.has(s.id)) ? colors.muted : colors.personal}
+                  photoUrl={group[0].author_avatar_url ? photoUrls.get(group[0].author_avatar_url) : undefined}
+                />
+              </View>
+            ))}
+          </Pressable>
+          </Animated.View>
+        ) : null,
+        <Animated.View
+          style={{
+            height: TRAY_HEIGHT,
+            marginHorizontal: -16,
+            opacity: scrollY.interpolate({ inputRange: [0, TRAY_HEIGHT * 0.8], outputRange: [1, 0], extrapolate: 'clamp' }),
+            transform: [{ scale: scrollY.interpolate({ inputRange: [0, TRAY_HEIGHT], outputRange: [1, 0.7], extrapolate: 'clamp' }) }],
+          }}>
+        <ScrollView
+          horizontal
+          nestedScrollEnabled
+          directionalLockEnabled
+          showsHorizontalScrollIndicator={false}
+          style={styles.statusRow}
+        >
+          <Pressable onPress={handleOwnPress} onLongPress={addStatus} style={styles.statusItem}>
+            <View>
+              <Avatar label={myIdentity?.display_name || myIdentity?.username || 'Me'} size={56} ringColor={mine ? colors.personal : undefined} photoUrl={myPhotoUrl} />
+              <Pressable
+                onPress={addStatus}
+                hitSlop={8}
+                accessibilityLabel="Add status"
+                style={[styles.statusPlus, { backgroundColor: colors.personal, borderColor: colors.background }]}>
+                <Ionicons name="add" size={12} color="#ffffff" />
+              </Pressable>
+            </View>
+            <Text style={[styles.statusLabel, { color: colors.muted }]}>My status</Text>
+          </Pressable>
 
-        {others.map((group, index) => {
-          const status = group[0];
-          return (
-            <Pressable key={status.author_identity_id} onPress={() => open(others, index)} style={styles.statusItem}>
-              <Avatar
-                label={status.author_display_name || status.author_username}
-                size={56}
-                ringColor={group.every((s) => seen.has(s.id)) ? colors.muted : colors.personal}
-                photoUrl={status.author_avatar_url ? photoUrls.get(status.author_avatar_url) : undefined}
-              />
-              <Text style={[styles.statusLabel, { color: colors.ink }]} numberOfLines={1}>
-                {status.author_display_name || status.author_username}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
+          {others.map((group, index) => {
+            const status = group[0];
+            return (
+              <Pressable key={status.author_identity_id} onPress={() => open(others, index)} style={styles.statusItem}>
+                <Avatar
+                  label={status.author_display_name || status.author_username}
+                  size={56}
+                  ringColor={group.every((s) => seen.has(s.id)) ? colors.muted : colors.personal}
+                  photoUrl={status.author_avatar_url ? photoUrls.get(status.author_avatar_url) : undefined}
+                />
+                <Text style={[styles.statusLabel, { color: colors.ink }]} numberOfLines={1}>
+                  {status.author_display_name || status.author_username}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+        </Animated.View>
+      )}
 
       {viewing !== null ? (
         <StoryViewer
           groups={opened}
           start={viewing}
           photoUrls={storyUrls}
+          myIdentityId={myIdentity?.id}
+          onDeleted={() => void load()}
           onSeen={markSeen}
           onClose={() => setViewing(null)}
         />
@@ -452,6 +494,11 @@ function ChatsPage({
     }
   }
 
+  const scrollY = useRef(new Animated.Value(0)).current;
+  const startedUp = useRef(false);
+  const [listHeight, setListHeight] = useState(0);
+  const listRef = useRef<ComponentRef<typeof ScrollView>>(null);
+
   async function handleStartGroup() {
     if (!groupName.trim() || !groupUsernames.trim()) return;
     setFormError(null);
@@ -471,47 +518,61 @@ function ChatsPage({
 
   return (
     <View style={styles.page}>
-      <View style={styles.pageHeader}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-          <MenuButton />
-          <Title>Chats</Title>
-        </View>
-        <View style={styles.headerIcons}>
-          <Pressable onPress={() => void load()} hitSlop={10} style={styles.headerIconButton}>
-            <Ionicons name="refresh" size={22} color={colors.ink} />
-          </Pressable>
-          <Pressable onPress={onOpenFriends} hitSlop={10} style={styles.headerIconButton}>
-            <Ionicons name="people-outline" size={24} color={colors.ink} />
-            {requestCount > 0 ? (
-              <View
-                style={{
-                  position: 'absolute',
-                  top: -4,
-                  right: -6,
-                  minWidth: 17,
-                  height: 17,
-                  borderRadius: 9,
-                  paddingHorizontal: 4,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  backgroundColor: colors.error,
-                }}>
-                <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700' }}>
-                  {requestCount > 9 ? '9+' : requestCount}
-                </Text>
-              </View>
-            ) : null}
-          </Pressable>
-        </View>
-      </View>
-
-      <StatusRow onOpenComposer={() => setComposerOpen(true)} onOpenProfile={onOpenProfile} />
-      <StatusComposer visible={composerOpen} onClose={() => setComposerOpen(false)} />
-
-      <ScrollView
-        contentContainerStyle={styles.list}
+      <StatusRow
+        scrollY={scrollY}
+        onExpand={() => listRef.current?.scrollTo({ y: 0, animated: true })}
+        onOpenComposer={() => setComposerOpen(true)}
+        onOpenProfile={onOpenProfile}
+        renderLayout={(stack, tray) => (
+          <>
+          <View style={styles.pageHeader}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+              <MenuButton />
+              <Title>Chats</Title>
+              {stack}
+            </View>
+            <View style={styles.headerIcons}>
+              <Pressable onPress={() => void load()} hitSlop={10} style={styles.headerIconButton}>
+                <Ionicons name="refresh" size={22} color={colors.ink} />
+              </Pressable>
+              <Pressable onPress={onOpenFriends} hitSlop={10} style={styles.headerIconButton}>
+                <Ionicons name="people-outline" size={24} color={colors.ink} />
+                {requestCount > 0 ? (
+                  <View
+                    style={{
+                      position: 'absolute',
+                      top: -4,
+                      right: -6,
+                      minWidth: 17,
+                      height: 17,
+                      borderRadius: 9,
+                      paddingHorizontal: 4,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      backgroundColor: colors.error,
+                    }}>
+                    <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700' }}>
+                      {requestCount > 9 ? '9+' : requestCount}
+                    </Text>
+                  </View>
+                ) : null}
+              </Pressable>
+            </View>
+          </View>
+      <Animated.ScrollView
+        ref={listRef}
+        scrollEventThrottle={16}
+        onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: true })}
+        // Let go halfway and the tray settles fully open or fully closed.
+        snapToOffsets={[0, TRAY_HEIGHT]}
+        snapToEnd={false}
+        onContentSizeChange={(w, h) => { if (!startedUp.current && listHeight > 0 && h >= listHeight + TRAY_HEIGHT) { startedUp.current = true; listRef.current?.scrollTo({ y: TRAY_HEIGHT, animated: false }); } }}
+        onLayout={(e) => setListHeight(e.nativeEvent.layout.height)}
+        // Always a little taller than the screen, so even a few chats can be scrolled.
+        contentContainerStyle={[styles.list, listHeight > 0 && { minHeight: listHeight + TRAY_HEIGHT }]}
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} tintColor={colors.ink} />}>
+        {tray}
         {loading ? (
           <ActivityIndicator color={colors.ink} />
         ) : conversations.length === 0 ? (
@@ -562,7 +623,12 @@ function ChatsPage({
             </Pressable>
           ))
         )}
-      </ScrollView>
+      </Animated.ScrollView>
+          </>
+        )}
+      />
+      <StatusComposer visible={composerOpen} onClose={() => setComposerOpen(false)} />
+
 
       <Pressable
         onPress={() => setNewChatOpen(true)}
@@ -648,7 +714,7 @@ const styles = StyleSheet.create({
   },
   headerIcons: { flexDirection: 'row', gap: 8 },
   headerIconButton: { padding: 4 },
-  statusRow: { paddingHorizontal: 12, paddingVertical: 4, flexGrow: 0, maxHeight: 92 },
+  statusRow: { paddingVertical: 4, flexGrow: 0, height: TRAY_HEIGHT },
   statusItem: { alignItems: 'center', width: 68, gap: 4, marginHorizontal: 4 },
   statusPlus: {
     position: 'absolute',

@@ -1,4 +1,5 @@
 import { readCache, writeCache } from './cache';
+import { sendMessage, startOrGetConversation } from './messaging';
 import { pickAndCompressPhoto } from './photos';
 import type { Status } from './status';
 import { supabase } from './supabase';
@@ -38,4 +39,33 @@ export async function readSeen(identityId: string): Promise<Set<string>> {
 
 export function saveSeen(identityId: string, seen: Set<string>) {
   writeCache(`seen-stories:${identityId}`, [...seen].slice(-300));
+}
+
+export type Viewer = { identity_id: string; name: string; viewed_at: string; reaction: string | null };
+
+/** Records that I watched a friend's story, with a reaction if I chose one. */
+export async function viewStory(statusId: string, reaction?: string) {
+  const { error } = await supabase.rpc('view_status', { p_status_id: statusId, p_reaction: reaction ?? null });
+  return error?.message ?? null;
+}
+
+export async function fetchViewers(statusId: string): Promise<Viewer[]> {
+  const { data, error } = await supabase.rpc('status_viewers', { p_status_id: statusId });
+  if (error) throw error;
+  return (data ?? []) as Viewer[];
+}
+
+export async function deleteStory(status: Status) {
+  const { error } = await supabase.rpc('delete_status', { p_status_id: status.id });
+  if (error) return error.message;
+  if (status.media_path) await supabase.storage.from(BUCKET).remove([status.media_path]);
+  return null;
+}
+
+/** A reply arrives as a normal private message that names the story. */
+export async function replyToStory(status: Status, text: string) {
+  const chat = await startOrGetConversation(status.author_username);
+  if (!chat.conversationId) return chat.error;
+  const about = status.body ? `“${status.body.slice(0, 40)}”` : 'your story';
+  return (await sendMessage(chat.conversationId, `Replied to ${about}:\n${text}`)).error;
 }
