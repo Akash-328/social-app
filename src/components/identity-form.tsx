@@ -18,10 +18,11 @@ type Props = {
   submitLabel: string;
   onCreated: (identityId: string) => void;
   onSkip?: () => void;
+  initialUsername?: string;
 };
 
 /** Username + optional display name, with a live "available / taken" check as you type. */
-export function IdentityForm({ space, submitLabel, onCreated, onSkip }: Props) {
+export function IdentityForm({ space, submitLabel, onCreated, onSkip, initialUsername }: Props) {
   const { colors } = useTheme();
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -29,6 +30,14 @@ export function IdentityForm({ space, submitLabel, onCreated, onSkip }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const latestRequest = useRef(0);
+  const initialUsernameApplied = useRef(false);
+
+  useEffect(() => {
+    if (initialUsername && !initialUsernameApplied.current) {
+      setUsername(normalizeUsername(initialUsername));
+      initialUsernameApplied.current = true;
+    }
+  }, [initialUsername]);
 
   useEffect(() => {
     const clean = normalizeUsername(username);

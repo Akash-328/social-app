@@ -66,6 +66,9 @@ export function friendlyAuthError(error: AuthError, mode: 'sign-up' | 'log-in'):
   switch (error.code) {
     case 'invalid_credentials':
       return 'That email or password isn’t right.';
+    case 'email_exists':
+    case 'user_already_exists':
+      return 'This email already has an account. Try signing in instead.';
     case 'email_not_confirmed':
       return 'Please confirm your email first. Check your inbox for our message.';
     case 'over_email_send_rate_limit':
@@ -73,6 +76,8 @@ export function friendlyAuthError(error: AuthError, mode: 'sign-up' | 'log-in'):
       return 'Too many attempts for now. Please wait a while and try again.';
     case 'email_address_not_authorized':
       return 'Sign-up is limited to approved testers right now.';
+    case 'email_address_invalid':
+      return 'Please check that your email address is correct.';
     case 'weak_password':
       return 'Please choose a stronger password, with at least 8 characters.';
     default:

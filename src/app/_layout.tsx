@@ -29,6 +29,7 @@ function AuthGate() {
   const inAuthArea = group === '(auth)';
   const inSetupArea = group === '(setup)';
   const onMandatoryPersonalScreen = inSetupArea && screen === 'personal';
+  const onPasswordRecoveryScreen = inAuthArea && screen === 'reset-password';
   const loading = authLoading || (session ? identitiesLoading : false);
 
   useEffect(() => {
@@ -43,10 +44,12 @@ function AuthGate() {
       return;
     }
 
-    if (inAuthArea) {
+    if (inAuthArea && !onPasswordRecoveryScreen) {
       router.replace('/');
       return;
     }
+
+    if (onPasswordRecoveryScreen) return;
 
     if (!hasPersonal && !inSetupArea) {
       router.replace('/personal');
@@ -63,6 +66,7 @@ function AuthGate() {
     inAuthArea,
     inSetupArea,
     onMandatoryPersonalScreen,
+    onPasswordRecoveryScreen,
     router,
   ]);
 
