@@ -43,6 +43,9 @@ import {
   type PinnedMessage,
 } from '../../../lib/messaging';
 import { usePeerPresence } from '../../../lib/presence';
+import { Appear, DateSeparator, MessageSkeleton, ReactionPill, SendButton } from '../../../components/ui/chat-motion';
+import { tapFeedback } from '../../../lib/haptics';
+import { BigEmoji, isLoneEmoji } from '../../../components/ui/big-emoji';
 import { ChatPhoto } from '../../../components/chat/chat-photo';
 import { removePhoto } from '../../../lib/media';
 import { ForwardSheet, MessageInfoSheet } from '../../../components/chat/sheets';
@@ -128,6 +131,10 @@ type BubbleProps = {
   onOpenPhoto: (url: string) => void;
   status?: MessageStatus;
   reactions?: string;
+  /** Position within a run of messages from the same person. */
+  first: boolean;
+  last: boolean;
+  reactionsAreNew: boolean;
 };
 
 const MessageBubble = memo(function MessageBubble({
@@ -143,17 +150,25 @@ const MessageBubble = memo(function MessageBubble({
   onOpenPhoto,
   status,
   reactions,
+  first,
+  last,
+  reactionsAreNew,
 }: BubbleProps) {
   const deleted = Boolean(message.deleted_at);
+  const big = !deleted && repliedBody === undefined && !message.forwarded && isLoneEmoji(message.body);
 
   return (
     <View>
     <Pressable
       onLongPress={(event) => onOpenMenu(message, event.nativeEvent.pageY)}
       delayLongPress={250}
-      style={[
+      style={({ pressed }) => [
         styles.bubble,
         mine ? styles.bubbleMine : styles.bubbleTheirs,
+        !first && (mine ? styles.joinTopMine : styles.joinTopTheirs),
+        !last && (mine ? styles.joinBottomMine : styles.joinBottomTheirs),
+        pressed && styles.bubblePressed,
+        big && styles.bubbleBare,
         !deleted && (photoUrl || message.body === '📷 Photo') ? styles.bubblePhoto : null,
         highlighted ? styles.bubbleHighlight : null,
       ]}>
@@ -180,6 +195,8 @@ const MessageBubble = memo(function MessageBubble({
           onOpen={onOpenPhoto}
           onLongPress={(pressY) => onOpenMenu(message, pressY)}
         />
+      ) : big ? (
+        <BigEmoji emoji={message.body.trim()} onLongPress={(pressY) => onOpenMenu(message, pressY)} />
       ) : (
         <Text
           style={[
@@ -190,7 +207,7 @@ const MessageBubble = memo(function MessageBubble({
           {message.body}
         </Text>
       )}
-      <Text style={[styles.bubbleTime, mine ? styles.bubbleTimeMine : styles.bubbleTimeTheirs]}>
+      <Text style={[styles.bubbleTime, mine ? styles.bubbleTimeMine : styles.bubbleTimeTheirs, big && styles.bareTime]}>
         {formatBubbleTime(message.created_at)}
         {status ? ' ' : ''}
         {status ? (
@@ -205,16 +222,19 @@ const MessageBubble = memo(function MessageBubble({
                     : 'checkmark-done'
             }
             size={14}
-            color={status === 'read' ? '#6FE3FF' : status === 'failed' ? '#FF8A80' : '#ffffffb3'}
+            color={status === 'failed' ? '#FF8A80' : big ? (status === 'read' ? '#3B82F6' : '#8A93A8') : status === 'read' ? '#6FE3FF' : '#ffffffb3'}
             accessibilityLabel={status === 'read' ? 'Seen' : status}
           />
         ) : null}
       </Text>
     </Pressable>
       {reactions ? (
-        <View style={[styles.reactionPill, mine ? styles.reactionPillMine : styles.reactionPillTheirs]}>
-          <Text style={styles.reactionPillText}>{reactions}</Text>
-        </View>
+        <ReactionPill
+          animateIn={reactionsAreNew}
+          text={reactions}
+          style={[styles.reactionPill, mine ? styles.reactionPillMine : styles.reactionPillTheirs]}
+          textStyle={styles.reactionPillText}
+        />
       ) : null}
     </View>
   );
@@ -667,6 +687,7 @@ export default function Conversation() {
       );
       return;
     }
+    tapFeedback('medium');
     setMenuY(pressY);
     setMenuMessage(message);
   }, []);
@@ -730,6 +751,7 @@ export default function Conversation() {
 
     setError(null);
     // It shows in the chat at once and leaves the phone when there is a connection.
+    tapFeedback();
     queueMessage(id, myIdentityId, text, replyingTo?.id ?? null);
     setDraft('');
     setReplyingTo(null);
@@ -807,18 +829,46 @@ export default function Conversation() {
     for (const m of messages) if (m.deleted_at) removePhoto(m.id);
   }, [messages]);
 
+  const openedAt = useMemo(() => Date.now(), [id]);
+  const appeared = useRef(new Set<string>());
+  // Which messages already had reactions, so scrolling to them does not replay the bounce.
+  const hadReactions = useRef(new Set<string>());
+  useEffect(() => {
+    hadReactions.current = new Set(summaries.keys());
+  }, [summaries]);
+
   const renderItem = useCallback(
-    ({ item }: { item: Message }) => {
+    ({ item, index }: { item: Message; index: number }) => {
+      // The list is newest first, so the next index is the older message.
+      const older = listData[index + 1];
+      const newer = listData[index - 1];
+      const joined = (a?: Message, b?: Message) =>
+        Boolean(a && b && !a.is_system && !b.is_system && a.sender_identity_id === b.sender_identity_id) &&
+        Math.abs(Date.parse(a!.created_at) - Date.parse(b!.created_at)) < 5 * 60_000 &&
+        new Date(a!.created_at).toDateString() === new Date(b!.created_at).toDateString();
+      const first = !joined(older, item);
+      const last = !joined(item, newer);
+      const newDay = older
+        ? new Date(older.created_at).toDateString() !== new Date(item.created_at).toDateString()
+        : !hasMoreMessages;
+      const fresh = Date.parse(item.created_at) > openedAt && !appeared.current.has(item.id);
+      if (fresh) appeared.current.add(item.id);
       const deleted = Boolean(item.deleted_at);
       if (item.is_system) {
         return (
+          <View>
+          {newDay ? <DateSeparator iso={item.created_at} /> : null}
           <Text style={{ alignSelf: 'center', marginVertical: 6, fontSize: 12, color: colors.muted, textAlign: 'center' }}>
             {item.body}
           </Text>
+          </View>
         );
       }
       const replied = item.reply_to_message_id ? messagesById.get(item.reply_to_message_id) : undefined;
       return (
+        <Appear animate={fresh}>
+        {newDay ? <DateSeparator iso={item.created_at} /> : null}
+        <View style={first && !newDay ? styles.groupStart : null}>
         <SwipeToReply onReply={deleted || item.pending ? undefined : () => setReplyingTo(item)}>
         <MessageBubble
           message={item}
@@ -826,7 +876,7 @@ export default function Conversation() {
           photoUrl={deleted ? null : photoUrls.get(item.id)}
           repliedBody={replied ? replied.body : undefined}
           senderName={
-            isGroup && group.loaded && item.sender_identity_id !== myIdentityId
+            first && isGroup && group.loaded && item.sender_identity_id !== myIdentityId
               ? (memberNames.get(item.sender_identity_id) ?? 'Former member')
               : undefined
           }
@@ -845,11 +895,16 @@ export default function Conversation() {
                 : statusFor(item.created_at, receipts)
               : undefined
           }
+          reactionsAreNew={Date.now() - openedAt > 2000 && summaries.has(item.id) && !hadReactions.current.has(item.id)}
+          first={first}
+          last={last}
         />
         </SwipeToReply>
+        </View>
+        </Appear>
       );
     },
-    [messagesById, myIdentityId, photoUrls, highlightedId, styles, openMenu, openPhoto, receipts, summaries, isGroup, group.loaded, memberNames, colors]
+    [messagesById, myIdentityId, photoUrls, highlightedId, styles, openMenu, openPhoto, receipts, summaries, isGroup, group.loaded, memberNames, colors, listData, openedAt, hasMoreMessages]
   );
 
   const menuIsPinned = menuMessage ? pinned.some((p) => p.message_id === menuMessage.id) : false;
@@ -977,7 +1032,7 @@ export default function Conversation() {
         )}
 
         {loading ? (
-          <ActivityIndicator color={colors.ink} style={styles.loading} />
+          <MessageSkeleton />
         ) : messages.length === 0 && !sendingPhoto ? (
           <View style={styles.flex}>
             <Text style={styles.empty}>Say hello 👋</Text>
@@ -985,7 +1040,7 @@ export default function Conversation() {
         ) : (
           <FlatList
             ref={listRef}
-            style={styles.flex}
+            style={styles.wallpaper}
             inverted
             data={listData}
             keyExtractor={(item) => item.id}
@@ -1055,16 +1110,7 @@ export default function Conversation() {
               multiline
             />
           </View>
-          <Pressable
-            onPress={handleSend}
-            disabled={!canSend}
-            style={({ pressed }) => [
-              styles.sendButton,
-              !canSend && styles.sendButtonDisabled,
-              pressed && styles.sendButtonPressed,
-            ]}>
-            <Ionicons name="send" size={20} color={colors.onAccent} />
-          </Pressable>
+          <SendButton ready={canSend} onPress={handleSend} />
         </View>
       </KeyboardAvoidingView>
 
@@ -1264,6 +1310,15 @@ export default function Conversation() {
 function createStyles(colors: Palette) {
   return StyleSheet.create({
     flex: { flex: 1 },
+    wallpaper: { flex: 1, backgroundColor: colors.wallpaper },
+    groupStart: { marginTop: 8 },
+    joinTopMine: { borderTopRightRadius: 6 },
+    joinTopTheirs: { borderTopLeftRadius: 6 },
+    joinBottomMine: { borderBottomRightRadius: 6 },
+    joinBottomTheirs: { borderBottomLeftRadius: 6 },
+    bubblePressed: { opacity: 0.85 },
+    bubbleBare: { backgroundColor: 'transparent', paddingHorizontal: 2 },
+    bareTime: { color: colors.muted },
     screen: { flex: 1, backgroundColor: colors.background },
     header: {
       flexDirection: 'row',
@@ -1308,15 +1363,14 @@ function createStyles(colors: Palette) {
     },
     pinnedRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
     pinnedText: { flex: 1, fontSize: 13, color: colors.ink },
-    loading: { flex: 1 },
     messages: { paddingHorizontal: 10, paddingVertical: spacing.medium },
-    separator: { height: 4 },
+    separator: { height: 2 },
     olderLoader: { paddingVertical: 10 },
     empty: { textAlign: 'center', color: colors.muted, marginTop: spacing.large },
     bubble: {
       maxWidth: '80%',
-      borderRadius: 18,
-      paddingTop: 7,
+      borderRadius: 20,
+      paddingTop: 8,
       paddingBottom: 5,
       paddingHorizontal: 12,
     },
@@ -1349,12 +1403,13 @@ function createStyles(colors: Palette) {
     bubbleTimeTheirs: { color: colors.muted },
     replyPreview: {
       borderLeftWidth: 3,
-      paddingLeft: 8,
+      borderRadius: 8,
+      paddingHorizontal: 8,
+      paddingVertical: 4,
       marginBottom: 4,
-      paddingVertical: 2,
     },
-    replyPreviewMine: { borderLeftColor: '#ffffffcc' },
-    replyPreviewTheirs: { borderLeftColor: colors.personal },
+    replyPreviewMine: { borderLeftColor: colors.accent, backgroundColor: '#ffffff22' },
+    replyPreviewTheirs: { borderLeftColor: colors.personal, backgroundColor: colors.background },
     replyPreviewText: { fontSize: 13 },
     replyTextMine: { color: '#ffffffe6' },
     replyTextTheirs: { color: colors.muted },
@@ -1384,7 +1439,7 @@ function createStyles(colors: Palette) {
       paddingLeft: 6,
       paddingRight: 8,
     },
-    attachButton: { width: 40, height: 44, alignItems: 'center', justifyContent: 'center' },
+    attachButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
     input: {
       flex: 1,
       maxHeight: 120,
@@ -1393,16 +1448,6 @@ function createStyles(colors: Palette) {
       fontSize: 16,
       color: colors.ink,
     },
-    sendButton: {
-      width: 46,
-      height: 46,
-      borderRadius: 23,
-      backgroundColor: colors.accent,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    sendButtonDisabled: { opacity: 0.45 },
-    sendButtonPressed: { opacity: 0.85 },
     menuBackdrop: { flex: 1, backgroundColor: '#00000066' },
     actionBar: {
       flexDirection: 'row',
