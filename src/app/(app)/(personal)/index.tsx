@@ -4,16 +4,15 @@ import { type ComponentRef, useMemo, useCallback, useEffect, useRef, useState } 
 import {
   ActivityIndicator,
   Alert,
-  Animated,
   Image,
   KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
-  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 
@@ -43,7 +42,18 @@ import { PhotoStoryComposer } from '../../../components/status/photo-composer';
 import { StoryViewer } from '../../../components/status/story-viewer';
 import { pickStoryPhoto, readSeen, saveSeen, storyPhotoUrls } from '../../../lib/stories';
 import { useUnreadCounts } from '../../../lib/unread';
-import { useTheme } from '../../../theme';
+import { PersonalTheme, socialYellow, useTheme } from '../../../theme';
+import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
+import Animated, {
+  Extrapolation,
+  interpolate,
+  useAnimatedProps,
+  useAnimatedScrollHandler,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  type SharedValue,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 // Signed photo links are reused for this long before new ones are requested.
@@ -137,20 +147,72 @@ function Avatar({
 // Avatar, ring and name need this much room.
 const TRAY_HEIGHT = 108;
 
+/** A story circle travelling between the header and its place in the open row. */
+function Flyer({ pull, slot, order, originX, originY, children }: {
+  pull: SharedValue<number>;
+  slot: number;
+  order: number;
+  originX: SharedValue<number>;
+  originY: SharedValue<number>;
+  children: React.ReactNode;
+}) {
+  const style = useAnimatedStyle(() => {
+    const p = Math.min(1, pull.value / TRAY_HEIGHT);
+    const extra = Math.max(0, pull.value - TRAY_HEIGHT);
+    const small = 30 / 56;
+    return {
+      opacity: p < 0.995 ? 1 : 0,
+      transform: [
+        { translateX: (1 - p) * (originX.value + 15 + 18 * order - (38 + 76 * slot)) },
+        { translateY: (1 - p) * (originY.value - 32) + extra * 0.5 },
+        { scale: small + (1 - small) * p },
+      ],
+    };
+  });
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[{ position: 'absolute', top: 4, left: 10 + 76 * slot, width: 56, height: 56, zIndex: 3 - order }, style]}>
+      {children}
+    </Animated.View>
+  );
+}
+
 function StatusRow({
   onOpenComposer,
   onOpenProfile,
-  scrollY,
+  pull,
   onExpand,
   renderLayout,
 }: {
-  scrollY: Animated.Value;
+  pull: SharedValue<number>;
   onExpand: () => void;
   renderLayout: (stack: React.ReactNode, tray: React.ReactNode) => React.ReactNode;
   onOpenComposer: () => void;
   onOpenProfile: () => void;
 }) {
   const { colors } = useTheme();
+  const originX = useSharedValue(16);
+  const originY = useSharedValue(-30);
+  const stackRef = useRef<ComponentRef<typeof View>>(null);
+  const trayRef = useRef<ComponentRef<typeof View>>(null);
+  // Where the small circles sit in the header, seen from the top of the tray.
+  const measure = () => {
+    trayRef.current?.measureInWindow((tx, ty) => {
+      stackRef.current?.measureInWindow((x, y) => {
+        originX.value = x - tx;
+        originY.value = y - ty + 15;
+      });
+    });
+  };
+  // Pulled past open, the circles move down a little with the finger.
+  const rowStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: Math.max(0, pull.value - TRAY_HEIGHT) * 0.5 }],
+  }));
+  // Names, and circles that have no place in the header, fade in.
+  const fadeStyle = useAnimatedStyle(() => ({ opacity: Math.min(1, pull.value / TRAY_HEIGHT) }));
+  // Real circles take over once the travelling ones arrive.
+  const landedStyle = useAnimatedStyle(() => ({ opacity: pull.value / TRAY_HEIGHT < 0.995 ? 0 : 1 }));
   const { identities } = useIdentities();
   const myIdentity = identityFor(identities, 'personal');
   const [statuses, setStatuses] = useState<Status[]>([]);
@@ -242,32 +304,21 @@ function StatusRow({
     <>
       {renderLayout(
         groups.length > 0 ? (
-          <Animated.View
-            style={{
-              opacity: scrollY.interpolate({ inputRange: [TRAY_HEIGHT * 0.5, TRAY_HEIGHT], outputRange: [0, 1], extrapolate: 'clamp' }),
-              transform: [{ translateY: scrollY.interpolate({ inputRange: [TRAY_HEIGHT * 0.5, TRAY_HEIGHT], outputRange: [14, 0], extrapolate: 'clamp' }) }],
-            }}>
-          <Pressable onPress={onExpand} accessibilityLabel="Show stories" style={{ flexDirection: 'row' }}>
-            {[...(mine ? [mine] : []), ...others].slice(0, 3).map((group, index) => (
-              <View key={group[0].author_identity_id} style={{ marginLeft: index ? -12 : 0, zIndex: 3 - index }}>
-                <Avatar
-                  label={group[0].author_display_name || group[0].author_username}
-                  size={30}
-                  ringColor={group.every((s) => seen.has(s.id)) ? colors.muted : colors.personal}
-                  photoUrl={group[0].author_avatar_url ? photoUrls.get(group[0].author_avatar_url) : undefined}
-                />
-              </View>
-            ))}
+          <Pressable onPress={onExpand} accessibilityLabel="Show stories">
+            <View
+              ref={stackRef}
+              collapsable={false}
+              onLayout={measure}
+              style={{ width: 30 + 18 * (Math.min(3, groups.length) - 1), height: 30 }}
+            />
           </Pressable>
-          </Animated.View>
         ) : null,
-        <Animated.View
-          style={{
-            height: TRAY_HEIGHT,
-            marginHorizontal: -16,
-            opacity: scrollY.interpolate({ inputRange: [0, TRAY_HEIGHT * 0.8], outputRange: [1, 0], extrapolate: 'clamp' }),
-            transform: [{ scale: scrollY.interpolate({ inputRange: [0, TRAY_HEIGHT], outputRange: [1, 0.7], extrapolate: 'clamp' }) }],
-          }}>
+        <View
+          ref={trayRef}
+          collapsable={false}
+          onLayout={measure}
+          style={{ position: 'absolute', top: 0, left: 0, right: 0, height: TRAY_HEIGHT }}>
+        <Animated.View style={rowStyle}>
         <ScrollView
           horizontal
           nestedScrollEnabled
@@ -277,7 +328,9 @@ function StatusRow({
         >
           <Pressable onPress={handleOwnPress} onLongPress={addStatus} style={styles.statusItem}>
             <View>
-              <Avatar label={myIdentity?.display_name || myIdentity?.username || 'Me'} size={56} ringColor={mine ? colors.personal : undefined} photoUrl={myPhotoUrl} />
+              <Animated.View style={mine ? landedStyle : fadeStyle}>
+                <Avatar label={myIdentity?.display_name || myIdentity?.username || 'Me'} size={56} ringColor={mine ? socialYellow : undefined} photoUrl={myPhotoUrl} />
+              </Animated.View>
               <Pressable
                 onPress={addStatus}
                 hitSlop={8}
@@ -286,27 +339,46 @@ function StatusRow({
                 <Ionicons name="add" size={12} color="#ffffff" />
               </Pressable>
             </View>
-            <Text style={[styles.statusLabel, { color: colors.muted }]}>My status</Text>
+            <Animated.Text style={[styles.statusLabel, { color: colors.muted }, fadeStyle]}>My status</Animated.Text>
           </Pressable>
 
           {others.map((group, index) => {
             const status = group[0];
             return (
               <Pressable key={status.author_identity_id} onPress={() => open(others, index)} style={styles.statusItem}>
+                <Animated.View style={index < (mine ? 2 : 3) ? landedStyle : fadeStyle}>
                 <Avatar
                   label={status.author_display_name || status.author_username}
                   size={56}
-                  ringColor={group.every((s) => seen.has(s.id)) ? colors.muted : colors.personal}
+                  ringColor={group.every((s) => seen.has(s.id)) ? colors.muted : socialYellow}
                   photoUrl={status.author_avatar_url ? photoUrls.get(status.author_avatar_url) : undefined}
                 />
-                <Text style={[styles.statusLabel, { color: colors.ink }]} numberOfLines={1}>
+                </Animated.View>
+                <Animated.Text style={[styles.statusLabel, { color: colors.ink }, fadeStyle]} numberOfLines={1}>
                   {status.author_display_name || status.author_username}
-                </Text>
+                </Animated.Text>
               </Pressable>
             );
           })}
         </ScrollView>
         </Animated.View>
+          {[...(mine ? [mine] : []), ...others].slice(0, 3).map((group, order) => (
+            <Flyer
+              key={group[0].author_identity_id}
+              pull={pull}
+              order={order}
+              slot={mine ? order : order + 1}
+              originX={originX}
+              originY={originY}>
+              <Avatar
+                label={group[0].author_display_name || group[0].author_username}
+                size={56}
+                ringColor={group === mine || !group.every((s) => seen.has(s.id)) ? socialYellow : colors.muted}
+                photoUrl={group[0].author_avatar_url ? photoUrls.get(group[0].author_avatar_url) : undefined}
+              />
+            </Flyer>
+          ))}
+        </View>
       )}
 
       {viewing !== null ? (
@@ -494,10 +566,49 @@ function ChatsPage({
     }
   }
 
-  const scrollY = useRef(new Animated.Value(0)).current;
-  const startedUp = useRef(false);
-  const [listHeight, setListHeight] = useState(0);
-  const listRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const pull = useSharedValue(0); // height of the story tray; starts tucked away
+  const listTop = useSharedValue(0);
+  const startHeight = useSharedValue(0);
+  const startDrag = useSharedValue(0);
+  const dragging = useSharedValue(false);
+  const onScroll = useAnimatedScrollHandler((e) => {
+    listTop.value = e.contentOffset.y;
+  });
+  const spring = { damping: 24, stiffness: 220, mass: 0.9 };
+  const sheetStyle = useAnimatedStyle(() => ({ transform: [{ translateY: pull.value }] }));
+  // While the stories are showing, a swipe up closes them instead of scrolling.
+  const listProps = useAnimatedProps(() => ({ scrollEnabled: pull.value < 1 }));
+
+  const nativeScroll = Gesture.Native();
+  const pan = Gesture.Pan()
+    .activeOffsetY([-8, 8])
+    .failOffsetX([-20, 20])
+    .simultaneousWithExternalGesture(nativeScroll)
+    .onStart(() => {
+      dragging.value = false;
+    })
+    .onUpdate((e) => {
+      // Only take over at the top of the list, or while the tray is showing.
+      if (!dragging.value) {
+        if (listTop.value > 0.5 || (pull.value <= 0 && e.translationY <= 0)) return;
+        dragging.value = true;
+        startHeight.value = pull.value;
+        startDrag.value = e.translationY;
+      }
+      let next = startHeight.value + e.translationY - startDrag.value;
+      // Past fully open it resists, like elastic.
+      if (next > TRAY_HEIGHT) {
+        const over = next - TRAY_HEIGHT;
+        next = TRAY_HEIGHT + (over * 70) / (over + 140); // the further you pull, the harder it gets
+      }
+      pull.value = Math.max(0, next);
+    })
+    .onEnd((e) => {
+      if (!dragging.value) return;
+      const open = e.velocityY > 500 || (e.velocityY > -500 && pull.value > TRAY_HEIGHT / 2);
+      pull.value = withSpring(open ? TRAY_HEIGHT : 0, { ...spring, velocity: e.velocityY });
+    });
+  const [search, setSearch] = useState('');
 
   async function handleStartGroup() {
     if (!groupName.trim() || !groupUsernames.trim()) return;
@@ -517,10 +628,12 @@ function ChatsPage({
   }
 
   return (
-    <View style={styles.page}>
+    <GestureHandlerRootView style={styles.page}>
       <StatusRow
-        scrollY={scrollY}
-        onExpand={() => listRef.current?.scrollTo({ y: 0, animated: true })}
+        pull={pull}
+        onExpand={() => {
+          pull.value = withSpring(TRAY_HEIGHT, spring);
+        }}
         onOpenComposer={() => setComposerOpen(true)}
         onOpenProfile={onOpenProfile}
         renderLayout={(stack, tray) => (
@@ -528,7 +641,7 @@ function ChatsPage({
           <View style={styles.pageHeader}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
               <MenuButton />
-              <Title>Chats</Title>
+              <Text style={[styles.pageTitle, { color: colors.ink }]}>Chats</Text>
               {stack}
             </View>
             <View style={styles.headerIcons}>
@@ -559,71 +672,83 @@ function ChatsPage({
               </Pressable>
             </View>
           </View>
+      <GestureDetector gesture={pan}>
+      <View style={{ flex: 1 }} collapsable={false}>
+      {tray}
+      <Animated.View style={[{ flex: 1, backgroundColor: colors.background }, sheetStyle]}>
+      <GestureDetector gesture={nativeScroll}>
       <Animated.ScrollView
-        ref={listRef}
+        animatedProps={listProps}
         scrollEventThrottle={16}
-        onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: true })}
-        // Let go halfway and the tray settles fully open or fully closed.
-        snapToOffsets={[0, TRAY_HEIGHT]}
-        snapToEnd={false}
-        onContentSizeChange={(w, h) => { if (!startedUp.current && listHeight > 0 && h >= listHeight + TRAY_HEIGHT) { startedUp.current = true; listRef.current?.scrollTo({ y: TRAY_HEIGHT, animated: false }); } }}
-        onLayout={(e) => setListHeight(e.nativeEvent.layout.height)}
-        // Always a little taller than the screen, so even a few chats can be scrolled.
-        contentContainerStyle={[styles.list, listHeight > 0 && { minHeight: listHeight + TRAY_HEIGHT }]}
-        showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} tintColor={colors.ink} />}>
-        {tray}
+        onScroll={onScroll}
+        bounces={false}
+        overScrollMode="never"
+        contentContainerStyle={styles.list}
+        showsVerticalScrollIndicator={false}>
+        <View style={[styles.search, { backgroundColor: colors.surface }]}>
+          <Ionicons name="search" size={20} color={colors.muted} />
+          <TextInput
+            value={search}
+            onChangeText={setSearch}
+            placeholder="Search chats"
+            placeholderTextColor={colors.muted}
+            style={[styles.searchInput, { color: colors.ink }]}
+          />
+          {search ? (
+            <Pressable onPress={() => setSearch('')} hitSlop={10} accessibilityLabel="Clear search">
+              <Ionicons name="close" size={20} color={colors.muted} />
+            </Pressable>
+          ) : null}
+        </View>
         {loading ? (
           <ActivityIndicator color={colors.ink} />
         ) : conversations.length === 0 ? (
           <Body muted>No chats yet. Tap the people icon to add a friend, or the chat button to start one.</Body>
         ) : (
-          conversations.map((conversation) => (
-            <Pressable
-              key={conversation.conversation_id}
-              onPress={() => router.push({ pathname: '/conversation', params: { id: conversation.conversation_id } })}
-              style={({ pressed }) => [styles.chatRow, pressed && { opacity: 0.6 }]}>
-              <Avatar
-                label={conversation.display_title}
-                photoUrl={conversation.other_avatar_url ? photoUrls.get(conversation.other_avatar_url) : undefined}
-              />
-              <View style={styles.chatRowInfo}>
-                <Text style={[styles.chatName, { color: colors.ink }]} numberOfLines={1}>
-                  {conversation.display_title}
-                </Text>
-                <Text style={[styles.chatPreview, { color: colors.muted }]} numberOfLines={1}>
-                  {conversation.last_message_body ?? 'Say hello'}
-                </Text>
-              </View>
-              <View style={{ alignItems: 'flex-end', gap: 4 }}>
-                <Text
-                  style={[
-                    styles.chatTime,
-                    { color: unread[conversation.conversation_id] ? colors.personal : colors.muted },
-                  ]}>
-                  {timeAgo(conversation.last_message_at)}
-                </Text>
-                {unread[conversation.conversation_id] ? (
-                  <View
-                    style={{
-                      minWidth: 20,
-                      height: 20,
-                      borderRadius: 10,
-                      paddingHorizontal: 6,
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      backgroundColor: colors.personal,
-                    }}>
-                    <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700' }}>
-                      {unread[conversation.conversation_id] > 99 ? '99+' : unread[conversation.conversation_id]}
-                    </Text>
+          conversations
+            .filter((c) => c.display_title.toLowerCase().includes(search.trim().toLowerCase()))
+            .map((conversation) => {
+              const count = unread[conversation.conversation_id] ?? 0;
+              return (
+                <Pressable
+                  key={conversation.conversation_id}
+                  onPress={() => router.push({ pathname: '/conversation', params: { id: conversation.conversation_id } })}
+                  android_ripple={{ color: colors.surface }}
+                  style={({ pressed }) => [styles.chatRow, pressed && Platform.OS === 'ios' && { backgroundColor: colors.surface }]}>
+                  <Avatar
+                    label={conversation.display_title}
+                    size={54}
+                    photoUrl={conversation.other_avatar_url ? photoUrls.get(conversation.other_avatar_url) : undefined}
+                  />
+                  <View style={styles.chatRowInfo}>
+                    <View style={styles.chatLine}>
+                      <Text style={[styles.chatName, { color: colors.ink }]} numberOfLines={1}>
+                        {conversation.display_title}
+                      </Text>
+                      <Text style={[styles.chatTime, { color: count ? colors.personal : colors.muted }]}>
+                        {timeAgo(conversation.last_message_at)}
+                      </Text>
+                    </View>
+                    <View style={styles.chatLine}>
+                      <Text style={[styles.chatPreview, { color: colors.muted }]} numberOfLines={1}>
+                        {conversation.last_message_body ?? 'Say hello'}
+                      </Text>
+                      {count ? (
+                        <View style={[styles.badge, { backgroundColor: colors.personal }]}>
+                          <Text style={styles.badgeText}>{count > 99 ? '99+' : count}</Text>
+                        </View>
+                      ) : null}
+                    </View>
                   </View>
-                ) : null}
-              </View>
-            </Pressable>
-          ))
+                </Pressable>
+              );
+            })
         )}
       </Animated.ScrollView>
+      </GestureDetector>
+      </Animated.View>
+      </View>
+      </GestureDetector>
           </>
         )}
       />
@@ -682,12 +807,20 @@ function ChatsPage({
           </View>
         </KeyboardAvoidingView>
       </Modal>
-    </View>
+    </GestureHandlerRootView>
   );
 }
 
 /** Personal opens directly into this: a WhatsApp/Telegram-style chat list. */
 export default function PersonalHome() {
+  return (
+    <PersonalTheme>
+      <PersonalHomeScreen />
+    </PersonalTheme>
+  );
+}
+
+function PersonalHomeScreen() {
   const { colors } = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -728,11 +861,17 @@ const styles = StyleSheet.create({
     borderWidth: 2,
   },
   statusLabel: { fontSize: 12, textAlign: 'center' },
-  list: { paddingHorizontal: 16, paddingBottom: 100, gap: 4 },
-  chatRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 },
-  chatRowInfo: { flex: 1, gap: 2 },
-  chatName: { fontSize: 16, fontWeight: '700' },
-  chatPreview: { fontSize: 14 },
+  list: { paddingHorizontal: 16, paddingBottom: 100 },
+  pageTitle: { fontSize: 22, fontWeight: '700' },
+  search: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 44, borderRadius: 22, paddingHorizontal: 16, marginBottom: 6 },
+  searchInput: { flex: 1, fontSize: 16, paddingVertical: 0 },
+  chatLine: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  badge: { minWidth: 22, height: 22, borderRadius: 11, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center' },
+  badgeText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
+  chatRow: { flexDirection: 'row', alignItems: 'center', gap: 14, height: 74, marginHorizontal: -16, paddingHorizontal: 16 },
+  chatRowInfo: { flex: 1, gap: 5 },
+  chatName: { flex: 1, fontSize: 16.5, fontWeight: '600' },
+  chatPreview: { flex: 1, fontSize: 14.5 },
   chatTime: { fontSize: 12 },
   avatar: { alignItems: 'center', justifyContent: 'center' },
   avatarText: { color: '#ffffff', fontWeight: '700' },

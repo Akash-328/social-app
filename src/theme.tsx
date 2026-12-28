@@ -109,6 +109,23 @@ export function useTheme(): ThemeValue {
   return useContext(ThemeContext);
 }
 
+/** The icon's yellow: unseen story rings in Personal. */
+export const socialYellow = '#F5C518';
+
+/** Colours from the app icon, applied only to what is wrapped in this. */
+export function PersonalTheme({ children }: { children: ReactNode }) {
+  const theme = useTheme();
+  const own =
+    theme.scheme === 'dark'
+      ? { background: '#18212B', surface: '#232E3A', ink: '#FFFFFF', muted: '#8A97A5', border: '#2A3541', personal: '#4A8CF7' }
+      : { background: '#FFFFFF', surface: '#F1F3F6', ink: '#111827', muted: '#707684', border: '#E7E9EE', personal: '#1F4EBD' };
+  return (
+    <ThemeContext.Provider value={{ ...theme, colors: { ...theme.colors, ...own } }}>
+      {children}
+    </ThemeContext.Provider>
+  );
+}
+
 // Kept for any screen not yet migrated onto useTheme(); always light-mode,
 // so nothing already built breaks.
 export const colors = light;
