@@ -42,7 +42,7 @@ import { PhotoStoryComposer } from '../../../components/status/photo-composer';
 import { StoryViewer } from '../../../components/status/story-viewer';
 import { pickStoryPhoto, readSeen, saveSeen, storyPhotoUrls } from '../../../lib/stories';
 import { useUnreadCounts } from '../../../lib/unread';
-import { PersonalTheme, socialYellow, useTheme } from '../../../theme';
+import { socialYellow, useTheme } from '../../../theme';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
   Extrapolation,
@@ -662,9 +662,9 @@ function ChatsPage({
                       paddingHorizontal: 4,
                       alignItems: 'center',
                       justifyContent: 'center',
-                      backgroundColor: colors.error,
+                      backgroundColor: colors.accent,
                     }}>
-                    <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700' }}>
+                    <Text style={{ color: colors.onAccent, fontSize: 11, fontWeight: '700' }}>
                       {requestCount > 9 ? '9+' : requestCount}
                     </Text>
                   </View>
@@ -734,8 +734,8 @@ function ChatsPage({
                         {conversation.last_message_body ?? 'Say hello'}
                       </Text>
                       {count ? (
-                        <View style={[styles.badge, { backgroundColor: colors.personal }]}>
-                          <Text style={styles.badgeText}>{count > 99 ? '99+' : count}</Text>
+                        <View style={[styles.badge, { backgroundColor: colors.accent }]}>
+                          <Text style={[styles.badgeText, { color: colors.onAccent }]}>{count > 99 ? '99+' : count}</Text>
                         </View>
                       ) : null}
                     </View>
@@ -757,8 +757,8 @@ function ChatsPage({
 
       <Pressable
         onPress={() => setNewChatOpen(true)}
-        style={[styles.fab, { backgroundColor: colors.personal }]}>
-        <Ionicons name="chatbubble-ellipses" size={26} color="#ffffff" />
+        style={[styles.fab, { backgroundColor: colors.accent }]}>
+        <Ionicons name="chatbubble-ellipses" size={26} color={colors.onAccent} />
       </Pressable>
 
       <Modal visible={newChatOpen} transparent animationType="slide" onRequestClose={closeSheet}>
@@ -814,9 +814,7 @@ function ChatsPage({
 /** Personal opens directly into this: a WhatsApp/Telegram-style chat list. */
 export default function PersonalHome() {
   return (
-    <PersonalTheme>
       <PersonalHomeScreen />
-    </PersonalTheme>
   );
 }
 

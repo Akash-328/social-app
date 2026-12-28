@@ -59,9 +59,9 @@ export function AppMark() {
 }
 
 export function Title({ children }: { children: ReactNode }) {
-  const { colors } = useTheme();
+  const { colors, titleFont } = useTheme();
   return (
-    <Text accessibilityRole="header" style={[styles.title, { color: colors.ink }]}>
+    <Text accessibilityRole="header" style={[styles.title, { color: colors.ink, fontFamily: titleFont }]}>
       {children}
     </Text>
   );

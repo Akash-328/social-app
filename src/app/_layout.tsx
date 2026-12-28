@@ -1,3 +1,4 @@
+import { Poppins_700Bold } from '@expo-google-fonts/poppins';
 import {
   Fraunces_600SemiBold,
   Fraunces_700Bold,
@@ -86,6 +87,7 @@ function AuthGate() {
 function AppContent() {
   const { colors } = useTheme();
   const [fontsLoaded] = useFonts({
+    Poppins_700Bold,
     Fraunces_600SemiBold,
     Fraunces_700Bold,
   });

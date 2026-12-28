@@ -1063,7 +1063,7 @@ export default function Conversation() {
               !canSend && styles.sendButtonDisabled,
               pressed && styles.sendButtonPressed,
             ]}>
-            <Ionicons name="send" size={20} color="#ffffff" />
+            <Ionicons name="send" size={20} color={colors.onAccent} />
           </Pressable>
         </View>
       </KeyboardAvoidingView>
@@ -1321,7 +1321,7 @@ function createStyles(colors: Palette) {
       paddingHorizontal: 12,
     },
     bubbleMine: {
-      backgroundColor: colors.personal,
+      backgroundColor: colors.sent,
       alignSelf: 'flex-end',
       borderBottomRightRadius: 4,
     },
@@ -1397,7 +1397,7 @@ function createStyles(colors: Palette) {
       width: 46,
       height: 46,
       borderRadius: 23,
-      backgroundColor: colors.personal,
+      backgroundColor: colors.accent,
       alignItems: 'center',
       justifyContent: 'center',
     },

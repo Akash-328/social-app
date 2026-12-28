@@ -21,6 +21,12 @@ export type Palette = {
   personal: string;
   public: string;
   interest: string;
+  /** Own chat bubble (white text on it). */
+  sent: string;
+  /** Yellow for badges and main buttons, with onAccent text or icons. */
+  accent: string;
+  onAccent: string;
+  wallpaper: string;
 };
 
 const light: Palette = {
@@ -33,6 +39,10 @@ const light: Palette = {
   personal: '#2F6F62',
   public: '#2B5FA6',
   interest: '#7A4FB0',
+  sent: '#2F6F62',
+  accent: '#F5C518',
+  onAccent: '#141A2B',
+  wallpaper: '#F7F5F1',
 };
 
 const dark: Palette = {
@@ -45,12 +55,18 @@ const dark: Palette = {
   personal: '#59B3A1',
   public: '#6EA3E0',
   interest: '#B294E0',
+  sent: '#2F6F62',
+  accent: '#F5C518',
+  onAccent: '#141A2B',
+  wallpaper: '#15171B',
 };
 
 export type ThemePreference = 'system' | 'light' | 'dark';
 
 type ThemeValue = {
   colors: Palette;
+  /** Font for large titles. */
+  titleFont: string;
   spacing: typeof spacing;
   scheme: 'light' | 'dark';
   preference: ThemePreference;
@@ -61,6 +77,7 @@ const STORAGE_KEY = '@theme_preference';
 
 const ThemeContext = createContext<ThemeValue>({
   colors: light,
+  titleFont: headingFont.bold,
   spacing,
   scheme: 'light',
   preference: 'system',
@@ -94,6 +111,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     <ThemeContext.Provider
       value={{
         colors: scheme === 'dark' ? dark : light,
+        titleFont: headingFont.bold,
         spacing,
         scheme,
         preference,
@@ -112,15 +130,35 @@ export function useTheme(): ThemeValue {
 /** The icon's yellow: unseen story rings in Personal. */
 export const socialYellow = '#F5C518';
 
-/** Colours from the app icon, applied only to what is wrapped in this. */
+const personalLight = {
+  background: '#FFFFFF',
+  surface: '#F2F4F9',
+  ink: '#141A2B',
+  muted: '#565E72',
+  border: '#E3E7F0',
+  personal: '#1F4FBF',
+  sent: '#1F4FBF',
+  wallpaper: '#FFF9E6',
+};
+
+const personalDark: typeof personalLight = {
+  background: '#10141F',
+  surface: '#1F2638',
+  ink: '#F3F4F8',
+  muted: '#AFB7C9',
+  border: '#313A54',
+  personal: '#8DB0FF',
+  sent: '#3561D6',
+  wallpaper: '#10141F',
+};
+
+/** The Personal space's colours and title font, applied to everything inside it. */
 export function PersonalTheme({ children }: { children: ReactNode }) {
   const theme = useTheme();
-  const own =
-    theme.scheme === 'dark'
-      ? { background: '#18212B', surface: '#232E3A', ink: '#FFFFFF', muted: '#8A97A5', border: '#2A3541', personal: '#4A8CF7' }
-      : { background: '#FFFFFF', surface: '#F1F3F6', ink: '#111827', muted: '#707684', border: '#E7E9EE', personal: '#1F4EBD' };
+  const own = theme.scheme === 'dark' ? personalDark : personalLight;
   return (
-    <ThemeContext.Provider value={{ ...theme, colors: { ...theme.colors, ...own } }}>
+    <ThemeContext.Provider
+      value={{ ...theme, titleFont: 'Poppins_700Bold', colors: { ...theme.colors, ...own } }}>
       {children}
     </ThemeContext.Provider>
   );
