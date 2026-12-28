@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useMemo, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -38,6 +38,9 @@ import {
 import { createAvatarSignedUrls } from '../../../lib/profile';
 import { createStatus, fetchVisibleStatuses, type Status } from '../../../lib/status';
 import { readCache, writeCache } from '../../../lib/cache';
+import { PhotoStoryComposer } from '../../../components/status/photo-composer';
+import { StoryViewer } from '../../../components/status/story-viewer';
+import { pickStoryPhoto, readSeen, saveSeen, storyPhotoUrls } from '../../../lib/stories';
 import { useUnreadCounts } from '../../../lib/unread';
 import { useTheme } from '../../../theme';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -142,12 +145,16 @@ function StatusRow({
   const myIdentity = identityFor(identities, 'personal');
   const [statuses, setStatuses] = useState<Status[]>([]);
   const { urls: photoUrls, ensure: ensureAvatars } = useAvatarUrlCache();
-  const [viewing, setViewing] = useState<Status | null>(null);
+  const [viewing, setViewing] = useState<number | null>(null);
+  const [storyUrls, setStoryUrls] = useState(new Map<string, string>());
+  const [seen, setSeen] = useState(new Set<string>());
+  const [photo, setPhoto] = useState<{ uri?: string; arrayBuffer: ArrayBuffer } | null>(null);
 
   const load = useCallback(async () => {
     try {
       const fetched = await fetchVisibleStatuses();
       setStatuses(fetched);
+      setStoryUrls(await storyPhotoUrls(fetched));
 
       const paths = fetched.map((s) => s.author_avatar_url).filter((p): p is string => Boolean(p));
       if (myIdentity?.avatar_url) paths.push(myIdentity.avatar_url);
@@ -157,15 +164,65 @@ function StatusRow({
     }
   }, [myIdentity?.avatar_url, ensureAvatars]);
 
+  // Reload when coming back, so new stories appear.
+  useFocusEffect(
+    useCallback(() => {
+      load();
+    }, [load])
+  );
+
   useEffect(() => {
-    load();
-  }, [load]);
+    if (myIdentity?.id) void readSeen(myIdentity.id).then(setSeen);
+  }, [myIdentity?.id]);
+
+  // One ring per person, stories oldest first. Mine come first, then unseen ones.
+  const groups = useMemo(() => {
+    const byAuthor = new Map<string, Status[]>();
+    for (const status of [...statuses].reverse()) {
+      byAuthor.set(status.author_identity_id, [...(byAuthor.get(status.author_identity_id) ?? []), status]);
+    }
+    return [...byAuthor.values()];
+  }, [statuses]);
+  const mine = groups.find((g) => g[0].author_identity_id === myIdentity?.id);
+  const others = groups
+    .filter((g) => g !== mine)
+    .sort((a, b) => Number(a.every((s) => seen.has(s.id))) - Number(b.every((s) => seen.has(s.id))));
+  const [opened, setOpened] = useState<Status[][]>([]);
+
+  function open(list: Status[][], index: number) {
+    // Keep the order fixed while watching, even as stories become seen.
+    setOpened(list);
+    setViewing(index);
+  }
+
+  const markSeen = useCallback(
+    (statusId: string) => {
+      setSeen((current) => {
+        if (current.has(statusId)) return current;
+        const next = new Set(current).add(statusId);
+        if (myIdentity?.id) saveSeen(myIdentity.id, next);
+        return next;
+      });
+    },
+    [myIdentity?.id]
+  );
+
+  async function choosePhoto() {
+    const picked = await pickStoryPhoto();
+    if (picked?.photo) setPhoto(picked.photo);
+    else if (picked) Alert.alert('My status', picked.error);
+  }
 
   function handleOwnPress() {
+    if (mine) return open([mine], 0);
+    addStatus();
+  }
+
+  function addStatus() {
     Alert.alert('My status', undefined, [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Post a status', onPress: onOpenComposer },
-      { text: 'Edit profile', onPress: onOpenProfile },
+      { text: 'Photo status', onPress: () => void choosePhoto() },
+      { text: 'Text status', onPress: onOpenComposer },
     ]);
   }
 
@@ -180,41 +237,58 @@ function StatusRow({
         showsHorizontalScrollIndicator={false}
         style={styles.statusRow}
       >
-        <Pressable onPress={handleOwnPress} style={styles.statusItem}>
+        <Pressable onPress={handleOwnPress} onLongPress={addStatus} style={styles.statusItem}>
           <View>
-            <Avatar label={myIdentity?.display_name || myIdentity?.username || 'Me'} size={56} photoUrl={myPhotoUrl} />
-            <View style={[styles.statusPlus, { backgroundColor: colors.personal, borderColor: colors.background }]}>
+            <Avatar label={myIdentity?.display_name || myIdentity?.username || 'Me'} size={56} ringColor={mine ? colors.personal : undefined} photoUrl={myPhotoUrl} />
+            <Pressable
+              onPress={addStatus}
+              hitSlop={8}
+              accessibilityLabel="Add status"
+              style={[styles.statusPlus, { backgroundColor: colors.personal, borderColor: colors.background }]}>
               <Ionicons name="add" size={12} color="#ffffff" />
-            </View>
+            </Pressable>
           </View>
           <Text style={[styles.statusLabel, { color: colors.muted }]}>My status</Text>
         </Pressable>
 
-        {statuses.map((status) => (
-          <Pressable key={status.id} onPress={() => setViewing(status)} style={styles.statusItem}>
-            <Avatar
-              label={status.author_display_name || status.author_username}
-              size={56}
-              ringColor={colors.personal}
-              photoUrl={status.author_avatar_url ? photoUrls.get(status.author_avatar_url) : undefined}
-            />
-            <Text style={[styles.statusLabel, { color: colors.ink }]} numberOfLines={1}>
-              {status.author_display_name || status.author_username}
-            </Text>
-          </Pressable>
-        ))}
+        {others.map((group, index) => {
+          const status = group[0];
+          return (
+            <Pressable key={status.author_identity_id} onPress={() => open(others, index)} style={styles.statusItem}>
+              <Avatar
+                label={status.author_display_name || status.author_username}
+                size={56}
+                ringColor={group.every((s) => seen.has(s.id)) ? colors.muted : colors.personal}
+                photoUrl={status.author_avatar_url ? photoUrls.get(status.author_avatar_url) : undefined}
+              />
+              <Text style={[styles.statusLabel, { color: colors.ink }]} numberOfLines={1}>
+                {status.author_display_name || status.author_username}
+              </Text>
+            </Pressable>
+          );
+        })}
       </ScrollView>
 
-      <Modal visible={viewing !== null} transparent animationType="fade" onRequestClose={() => setViewing(null)}>
-        <Pressable style={styles.statusViewerBackdrop} onPress={() => setViewing(null)}>
-          <View style={[styles.statusViewerCard, { backgroundColor: colors.ink }]}>
-            <Text style={[styles.statusViewerName, { color: colors.background }]}>
-              {viewing?.author_display_name || viewing?.author_username}
-            </Text>
-            <Text style={[styles.statusViewerBody, { color: colors.background }]}>{viewing?.body}</Text>
-          </View>
-        </Pressable>
-      </Modal>
+      {viewing !== null ? (
+        <StoryViewer
+          groups={opened}
+          start={viewing}
+          photoUrls={storyUrls}
+          onSeen={markSeen}
+          onClose={() => setViewing(null)}
+        />
+      ) : null}
+      {photo && myIdentity ? (
+        <PhotoStoryComposer
+          photo={photo}
+          identityId={myIdentity.id}
+          onClose={() => setPhoto(null)}
+          onPosted={() => {
+            setPhoto(null);
+            void load();
+          }}
+        />
+      ) : null}
     </>
   );
 }
@@ -588,23 +662,6 @@ const styles = StyleSheet.create({
     borderWidth: 2,
   },
   statusLabel: { fontSize: 12, textAlign: 'center' },
-  statusViewerBackdrop: {
-    flex: 1,
-    backgroundColor: '#000000cc',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 24,
-  },
-  statusViewerCard: {
-    width: '100%',
-    borderRadius: 16,
-    padding: 24,
-    gap: 12,
-    minHeight: 200,
-    justifyContent: 'center',
-  },
-  statusViewerName: { fontSize: 16, fontWeight: '700' },
-  statusViewerBody: { fontSize: 20 },
   list: { paddingHorizontal: 16, paddingBottom: 100, gap: 4 },
   chatRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 },
   chatRowInfo: { flex: 1, gap: 2 },

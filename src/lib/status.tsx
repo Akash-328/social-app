@@ -9,6 +9,7 @@ export type Status = {
   author_username: string;
   author_display_name: string;
   author_avatar_url: string | null;
+  media_path: string | null;
 };
 
 export async function fetchVisibleStatuses(): Promise<Status[]> {
