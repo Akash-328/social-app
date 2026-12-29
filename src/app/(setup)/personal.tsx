@@ -1,10 +1,10 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 
+import { signOutOfDevice } from '../../lib/push-notifications';
 import { AppMark, Body, Screen, SpaceTag, TextButton, Title } from '../../components/basics';
 import { IdentityForm } from '../../components/identity-form';
 import { useIdentities } from '../../lib/identities';
-import { supabase } from '../../lib/supabase';
 
 export default function SetUpPersonal() {
   const router = useRouter();
@@ -14,7 +14,7 @@ export default function SetUpPersonal() {
   async function handleSignOut() {
     setSigningOut(true);
     try {
-      await supabase.auth.signOut();
+      await signOutOfDevice();
     } finally {
       setSigningOut(false);
     }

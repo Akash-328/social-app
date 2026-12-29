@@ -106,3 +106,23 @@ export async function registerPushToken(
     return null;
   }
 }
+
+/** Stops this phone receiving the account's notifications, then signs out. */
+export async function signOutOfDevice() {
+  const removeToken = async () => {
+    if (Platform.OS === 'web') return;
+    const projectId = Constants.easConfig?.projectId ?? Constants.expoConfig?.extra?.eas?.projectId;
+    if (!projectId) return;
+    const { data: token } = await Notifications.getExpoPushTokenAsync({ projectId });
+    const { error } = await supabase.from('push_tokens').delete().eq('expo_push_token', token);
+    if (error) throw error;
+  };
+
+  try {
+    // A poor connection must not leave someone unable to sign out.
+    await Promise.race([removeToken(), new Promise((resolve) => setTimeout(resolve, 5000))]);
+  } catch (error) {
+    console.warn('Could not remove the push token:', error);
+  }
+  await supabase.auth.signOut();
+}

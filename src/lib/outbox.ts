@@ -54,11 +54,12 @@ async function flush() {
         const { pending: _, problem: __, ...message } = item;
         sentListeners.forEach((listener) => listener(message));
         update(queue.filter((m) => m.id !== item.id));
-      } else if (error.code === 'P0001') {
-        // The server said no (for example, blocked). Retrying will not help.
+      } else if (error.code === 'P0001' || /^(22|23|42)/.test(error.code ?? '')) {
+        // The server or database refused this message (for example, blocked). Retrying will not
+        // help, so mark it failed and let the messages behind it go.
         update(queue.map((m) => (m.id === item.id ? { ...m, pending: 'failed', problem: error.message } : m)));
       } else {
-        break; // No connection: keep it and try again shortly.
+        break; // No connection or a passing fault: keep it and try again shortly.
       }
       next = queue.find((m) => m.pending === 'waiting');
     }

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Animated, Dimensions, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { signOutOfDevice } from '../lib/push-notifications';
 import { setFeedback, useFeedback } from '../lib/feedback';
 import { useAuth } from '../lib/auth';
 import { supabase } from '../lib/supabase';
@@ -81,7 +82,7 @@ export function SidePanel({ visible, onClose }: { visible: boolean; onClose: () 
   async function handleSignOut() {
     setLoggingOut(true);
     try {
-      await supabase.auth.signOut();
+      await signOutOfDevice();
     } finally {
       setLoggingOut(false);
       onClose();
