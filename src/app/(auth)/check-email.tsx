@@ -2,7 +2,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { AppMark, Body, Button, Screen, TextButton, Title } from '../../components/basics';
+import { AppIcon, Body, Button, Screen, TextButton, Title } from '../../components/basics';
 import { formatWait, useAttemptLimit } from '../../lib/attempt-limit';
 import { supabase } from '../../lib/supabase';
 
@@ -43,7 +43,7 @@ export default function CheckEmail() {
   return (
     <Screen>
       <View style={styles.content}>
-        <AppMark />
+        <AppIcon />
         <Title>Check your email</Title>
         <Body>
           {email ? `We sent a message to ${email}. ` : 'We sent you a message. '}
@@ -57,6 +57,7 @@ export default function CheckEmail() {
       </View>
 
       <View style={styles.actions}>
+        <Button title="Go to log in" onPress={() => router.replace('/log-in')} />
         {email ? (
           <Button
             title={wait > 0 ? `Resend email in ${formatWait(wait)}` : 'Resend email'}
@@ -66,7 +67,6 @@ export default function CheckEmail() {
             disabled={wait > 0}
           />
         ) : null}
-        <Button title="Go to log in" onPress={() => router.replace('/log-in')} />
         {wait > 0 ? (
           <Body muted>You can use a different email in {formatWait(wait)}</Body>
         ) : (
@@ -79,5 +79,5 @@ export default function CheckEmail() {
 
 const styles = StyleSheet.create({
   content: { flex: 1, justifyContent: 'center', gap: 16 },
-  actions: { gap: 4 },
+  actions: { gap: 12 },
 });

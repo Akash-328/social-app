@@ -55,6 +55,13 @@ export default function SignUp() {
         return;
       }
 
+      // For an address that already has an account, Supabase reports success but
+      // returns a user with no sign-in methods, and sends nothing.
+      if (data.user && data.user.identities?.length === 0) {
+        setError('That email already has an account. Log in, or use “Forgot password?” on the log-in screen.');
+        return;
+      }
+
       // If the project does not require email confirmation, the person is already signed in
       // and the app moves on by itself.
       if (!data.session) {

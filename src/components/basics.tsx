@@ -1,7 +1,8 @@
 
-import { useState, type ReactNode } from 'react';
+import { createContext, useContext, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
+  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -15,6 +16,14 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { headingFont, spacing, useTheme } from '../theme';
+
+/** Set only around the sign-in screens, so the rest of the app is unchanged. */
+export const AccentContext = createContext<string | null>(null);
+
+/** The app icon, shown on the sign-in screens. */
+export function AppIcon() {
+  return <Image source={require('../../assets/images/icon.png')} style={styles.icon} accessibilityIgnoresInvertColors />;
+}
 
 /** A full screen that stays clear of the notch and the keyboard. */
 export function Screen({
@@ -131,6 +140,7 @@ type FieldProps = Partial<
 /** A labeled text box. Password boxes get a Show / Hide button. */
 export function Field({ label, hint, secure = false, ...inputProps }: FieldProps) {
   const { colors } = useTheme();
+  const accent = useContext(AccentContext);
   const [focused, setFocused] = useState(false);
   const [hidden, setHidden] = useState(true);
 
@@ -140,7 +150,7 @@ export function Field({ label, hint, secure = false, ...inputProps }: FieldProps
       <View
         style={[
           styles.inputRow,
-          { borderColor: focused ? colors.ink : colors.border, backgroundColor: colors.background },
+          { borderColor: focused ? (accent ?? colors.ink) : colors.border, backgroundColor: colors.background },
         ]}>
         <TextInput
           {...inputProps}
@@ -186,8 +196,11 @@ export function Button({
   variant = 'primary',
 }: ButtonProps) {
   const { colors } = useTheme();
+  const accent = useContext(AccentContext);
   const inactive = disabled || loading;
   const primary = variant === 'primary';
+  const fill = accent ?? colors.ink;
+  const onFill = accent ? '#FFFFFF' : colors.background;
 
   return (
     <Pressable
@@ -198,17 +211,17 @@ export function Button({
       style={({ pressed }) => [
         styles.button,
         {
-          backgroundColor: primary ? colors.ink : colors.background,
+          backgroundColor: primary ? fill : colors.background,
           borderWidth: primary ? 0 : 1.5,
-          borderColor: colors.ink,
+          borderColor: accent ? colors.border : colors.ink,
         },
         pressed && styles.buttonPressed,
         inactive && styles.buttonInactive,
       ]}>
       {loading ? (
-        <ActivityIndicator color={primary ? colors.background : colors.ink} />
+        <ActivityIndicator color={primary ? onFill : colors.ink} />
       ) : (
-        <Text style={[styles.buttonText, { color: primary ? colors.background : colors.ink }]}>
+        <Text style={[styles.buttonText, { color: primary ? onFill : colors.ink }]}>
           {title}
         </Text>
       )}
@@ -218,10 +231,13 @@ export function Button({
 
 /** A plain underlined action, for secondary choices such as "I already have an account". */
 export function TextButton({ title, onPress }: { title: string; onPress: () => void }) {
-  const { colors } = useTheme();
+  const { colors, scheme } = useTheme();
+  const accent = useContext(AccentContext);
+  // A lighter blue on dark backgrounds, so the link stays readable.
+  const link = accent ? (scheme === 'dark' ? '#7EA6FF' : accent) : colors.ink;
   return (
     <Pressable onPress={onPress} accessibilityRole="button" style={styles.textButton}>
-      <Text style={[styles.textButtonText, { color: colors.ink }]}>{title}</Text>
+      <Text style={[styles.textButtonText, { color: link }, accent ? { textDecorationLine: 'none' } : null]}>{title}</Text>
     </Pressable>
   );
 }
@@ -244,6 +260,7 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   screen: { flex: 1 },
   screenContent: { flexGrow: 1, padding: spacing.large, gap: spacing.large },
+  icon: { width: 96, height: 96, borderRadius: 24 },
   mark: { flexDirection: 'row', gap: 6 },
   dot: { width: 14, height: 14, borderRadius: 7 },
   title: {

@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { useColorScheme } from 'react-native';
 
-export const APP_NAME = 'Social App'; // placeholder until the real name is chosen
+export const APP_NAME = 'Social';
 
 export const spacing = { small: 8, medium: 16, large: 24 };
 
