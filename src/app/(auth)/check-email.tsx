@@ -49,7 +49,10 @@ export default function CheckEmail() {
           {email ? `We sent a message to ${email}. ` : 'We sent you a message. '}
           Open the link in it to confirm your account, then come back here and log in.
         </Body>
-        <Body muted>Can’t find it? Look in your spam folder.</Body>
+        <Body muted>
+          Can’t find it? Look in your spam folder. If you already have an account with this email,
+          no new message is sent: log in, or use “Forgot password?” there.
+        </Body>
         {notice && <Body>{notice}</Body>}
       </View>
 

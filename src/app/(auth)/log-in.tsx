@@ -37,7 +37,10 @@ export default function LogIn() {
         password,
       });
 
-      if (signInError) {
+      if (signInError?.code === 'email_not_confirmed') {
+        // Take them to where they can ask for the email again.
+        router.replace({ pathname: '/check-email', params: { email: cleanEmail } });
+      } else if (signInError) {
         setError(friendlyAuthError(signInError, 'log-in'));
       }
       // On success the app notices the new session and moves on by itself.
@@ -80,6 +83,10 @@ export default function LogIn() {
 
       <View style={styles.actions}>
         <Button title="Log in" onPress={handleLogIn} loading={loading} />
+        <TextButton
+          title="Forgot password?"
+          onPress={() => router.replace({ pathname: '/forgot-password', params: { email: email.trim() } })}
+        />
         <TextButton title="Create an account" onPress={() => router.replace('/sign-up')} />
       </View>
     </Screen>
