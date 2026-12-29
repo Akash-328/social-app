@@ -1,0 +1,14 @@
+﻿<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Social</title>
+<body style="font-family:system-ui;text-align:center;padding:48px 24px">
+<h1 id="t">Email confirmed</h1>
+<p id="m">Go back to the Social app and log in.</p>
+<script>
+if ((location.hash + location.search).includes('error')) {
+  t.textContent = 'This link did not work';
+  m.textContent = 'It may have expired or been used already. Try logging in, or ask for a new email.';
+}
+history.replaceState(null, '', location.pathname);
+</script>
