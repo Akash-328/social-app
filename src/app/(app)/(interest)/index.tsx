@@ -115,6 +115,13 @@ export default function InterestHub() {
         </Text>
       </View>
 
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => router.push('/floor')}
+        style={[styles.secondaryButton, { borderColor: colors.border, backgroundColor: colors.surface, marginBottom: 12 }]}>
+        <Text style={[styles.secondaryButtonText, { color: colors.ink }]}>Preview Living Spaces</Text>
+      </Pressable>
+
       {!identity ? (
         <View style={[styles.setupCard, { backgroundColor: warmPanel, borderColor: warmBorder }]}>
           <View style={styles.setupIcon}>
