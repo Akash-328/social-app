@@ -27,6 +27,19 @@ function rank(pins: Pin[], words: string[]) {
 }
 const wordsIn = (text: string) => text.toLowerCase().split(/\W+/).filter((w) => w.length > 3);
 
+async function findPhotos(term: string): Promise<Pin[]> {
+  const res = await fetch(`https://api.openverse.org/v1/images/?license=cc0,pdm&page_size=20&q=${encodeURIComponent(term)}`);
+  if (!res.ok) throw new Error(res.status === 429 ? 'Too many searches. Try again later.' : 'Search failed.');
+  const json = await res.json();
+  return json.results.map((r: any) => ({ id: r.id, title: r.title ?? '', url: r.url, source: r.foreign_landing_url, credit: r.creator ?? '', term }));
+}
+
+// Recent searches are kept on this phone, separately for each account.
+async function searchesFile() {
+  const { data } = await supabase.auth.getSession();
+  return `${FileSystem.documentDirectory}searches-${data.session?.user.id}.json`;
+}
+
 export default function InterestHub() {
   const { colors } = useTheme();
   const { identities } = useIdentities();
@@ -78,7 +91,15 @@ export default function InterestHub() {
       if (error) return setMessage(error.message);
       const all: Pin[] = (data ?? []).map((d) => ({ id: d.id, title: d.caption, url: d.image_url, source: d.source_url, credit: d.credit, term: d.topic }));
       setDiscover(all);
-      setFeed(rank(all, mine.flatMap((p) => wordsIn(`${p.title} ${p.term}`))));
+      const likedWords = mine.flatMap((p) => wordsIn(`${p.title} ${p.term}`));
+      setFeed(rank(all, likedWords));
+      const terms: string[] = await FileSystem.readAsStringAsync(await searchesFile()).then(JSON.parse).catch(() => []);
+      setSearched(terms);
+      // New photos for your last two searches. A failure just leaves the starter feed.
+      const fresh = (await Promise.all(terms.slice(-2).map((t) => findPhotos(t).catch(() => [])))).flat();
+      const merged = [...new Map([...all, ...fresh].map((p) => [p.id, p])).values()];
+      setDiscover(merged);
+      setFeed(rank(merged, [...terms.flatMap(wordsIn), ...likedWords]));
     })();
   }, [load]);
 
@@ -162,7 +183,7 @@ export default function InterestHub() {
     setSelecting(false);
     setPicked([]);
     setMessage('');
-    if (next === 'feed') setFeed(rank(discover, [...searched, ...liked.flatMap((p) => wordsIn(`${p.title} ${p.term}`))]));
+    if (next === 'feed') setFeed(rank(discover, [...searched.flatMap(wordsIn), ...liked.flatMap((p) => wordsIn(`${p.title} ${p.term}`))]));
   }
 
   async function search() {
@@ -170,14 +191,14 @@ export default function InterestHub() {
     if (!term) return;
     go('search');
     setResults([]);
-    setSearched((s) => [...s, ...wordsIn(term)].slice(-10));
+    const terms = [...searched.filter((t) => t !== term), term].slice(-10);
+    setSearched(terms);
+    void searchesFile().then((file) => FileSystem.writeAsStringAsync(file, JSON.stringify(terms))).catch(() => {});
     setMessage('Searching…');
     try {
-      const res = await fetch(`https://api.openverse.org/v1/images/?license=cc0,pdm&page_size=20&q=${encodeURIComponent(term)}`);
-      if (!res.ok) throw new Error(res.status === 429 ? 'Too many searches. Try again later.' : 'Search failed.');
-      const json = await res.json();
-      setResults(json.results.map((r: any) => ({ id: r.id, title: r.title ?? '', url: r.url, source: r.foreign_landing_url, credit: r.creator ?? '', term })));
-      setMessage(json.results.length ? '' : 'Nothing found.');
+      const found = await findPhotos(term);
+      setResults(found);
+      setMessage(found.length ? '' : 'Nothing found.');
     } catch (e) {
       setMessage(e instanceof Error ? e.message : 'Search failed.');
     }
