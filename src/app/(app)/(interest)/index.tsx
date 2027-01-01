@@ -1,198 +1,185 @@
 import { Image } from 'expo-image';
+import * as FileSystem from 'expo-file-system/legacy';
+import * as MediaLibrary from 'expo-media-library/legacy';
 import { useCallback, useEffect, useState } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { MenuButton } from '../../../components/menu';
-import { pickAndCompressPhoto } from '../../../lib/photos';
 import { supabase } from '../../../lib/supabase';
 import { useTheme } from '../../../theme';
 
+type Pin = { id: string; title: string; url: string; source: string; credit: string; term: string; board_id?: string | null };
 type Board = { id: string; name: string };
-type Pin = { id: string; board_id: string; image_path: string; caption: string; url?: string; credit?: string; source?: string; savedId?: string };
-const TOPICS = ['Room', 'Food', 'Study', 'Outfits'];
+type Tab = 'feed' | 'search' | 'liked' | 'boards';
+const COLS = 'id,title,url,source,credit,term,board_id';
+
+// Pins matching more of what you liked or searched come first.
+function rank(pins: Pin[], words: string[]) {
+  const score = (p: Pin) => words.filter((w) => `${p.title} ${p.term}`.toLowerCase().includes(w)).length;
+  return [...pins].sort((a, b) => score(b) - score(a) || a.id.localeCompare(b.id));
+}
+const wordsIn = (text: string) => text.toLowerCase().split(/\W+/).filter((w) => w.length > 3);
 
 export default function InterestHub() {
   const { colors } = useTheme();
-  const [boards, setBoards] = useState<Board[]>([]);
-  const [pins, setPins] = useState<Pin[]>([]);
-  const [boardId, setBoardId] = useState<string | null>(TOPICS[0]);
-  const [count, setCount] = useState(20);
+  const [tab, setTab] = useState<Tab>('feed');
   const [discover, setDiscover] = useState<Pin[]>([]);
+  const [feed, setFeed] = useState<Pin[]>([]);
+  const [results, setResults] = useState<Pin[]>([]);
+  const [liked, setLiked] = useState<Pin[]>([]);
+  const [boards, setBoards] = useState<Board[]>([]);
+  const [boardId, setBoardId] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [selecting, setSelecting] = useState(false);
   const [open, setOpen] = useState<Pin | null>(null);
+  const [query, setQuery] = useState('');
+  const [searched, setSearched] = useState<string[]>([]);
   const [name, setName] = useState('');
-  const [caption, setCaption] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [count, setCount] = useState(20);
   const [message, setMessage] = useState('');
 
   const load = useCallback(async () => {
+    const l = await supabase.from('liked_pins').select(COLS).order('created_at', { ascending: false });
     const b = await supabase.from('boards').select('id,name').order('created_at');
-    const p = await supabase.from('pins').select('id,board_id,image_path,caption').order('created_at', { ascending: false }).limit(60);
-    const error = b.error ?? p.error;
-    if (error) return setMessage(error.message);
-    const rows: Pin[] = p.data ?? [];
-    if (rows.length) {
-      const signed = await supabase.storage.from('pins').createSignedUrls(rows.map((r) => r.image_path), 3600);
-      rows.forEach((r, i) => { r.url = signed.data?.[i]?.signedUrl ?? undefined; });
-    }
-    const saved = await supabase.from('saved_pins').select('board_id, discover_pins(*)').order('created_at', { ascending: false });
-    if (saved.error) return setMessage(saved.error.message);
-    for (const row of saved.data as any[]) {
-      const d = row.discover_pins;
-      rows.unshift({ id: `s${row.board_id}${d.id}`, savedId: d.id, board_id: row.board_id, image_path: '', caption: d.caption,
-        url: d.image_url, credit: d.credit, source: d.source_url });
-    }
+    const error = l.error ?? b.error;
+    if (error) setMessage(error.message);
+    setLiked(l.data ?? []);
     setBoards(b.data ?? []);
-    setPins(rows);
+    return (l.data ?? []) as Pin[];
   }, []);
 
   useEffect(() => {
-    void load();
+    void (async () => {
+      const mine = await load();
+      const { data, error } = await supabase.from('discover_pins').select('*').limit(400);
+      if (error) return setMessage(error.message);
+      const all: Pin[] = (data ?? []).map((d) => ({ id: d.id, title: d.caption, url: d.image_url, source: d.source_url, credit: d.credit, term: d.topic }));
+      setDiscover(all);
+      setFeed(rank(all, mine.flatMap((p) => wordsIn(`${p.title} ${p.term}`))));
+    })();
   }, [load]);
 
-  useEffect(() => {
-    void supabase.from('discover_pins').select('*').limit(400).then(({ data, error }) => {
-      if (error) return setMessage(error.message);
-      setDiscover((data ?? []).map((d) => ({ id: `d${d.id}`, board_id: d.topic, image_path: '', caption: d.caption,
-        url: d.image_url, credit: d.credit, source: d.source_url })));
-    });
-  }, []);
-
-  async function createBoard() {
-    if (!name.trim()) return;
-    const { data, error } = await supabase.from('boards').insert({ name: name.trim() }).select('id').single();
-    if (error) return setMessage(error.message);
-    setName('');
+  function go(next: Tab) {
+    setTab(next);
+    setOpen(null);
+    setCount(20);
+    setSelecting(false);
+    setPicked([]);
     setMessage('');
-    setBoardId(data.id);
-    await load();
+    if (next === 'feed') setFeed(rank(discover, [...searched, ...liked.flatMap((p) => wordsIn(`${p.title} ${p.term}`))]));
   }
 
-  async function addPin() {
-    if (!boardId) return;
-    setBusy(true);
-    setMessage('');
+  async function search() {
+    const term = query.trim().toLowerCase();
+    if (!term) return;
+    go('search');
+    setResults([]);
+    setSearched((s) => [...s, ...wordsIn(term)].slice(-10));
+    setMessage('Searching…');
     try {
-      const picked = await pickAndCompressPhoto();
-      if (!picked) return;
-      if (!picked.photo) return setMessage(picked.error);
-      const { data } = await supabase.auth.getUser();
-      if (!data.user) return setMessage('Please sign in again.');
-      const path = `${data.user.id}/${Date.now()}.jpg`;
-      const up = await supabase.storage.from('pins').upload(path, picked.photo.arrayBuffer, { contentType: 'image/jpeg' });
-      if (up.error) return setMessage(up.error.message);
-      const { error } = await supabase.from('pins').insert({ board_id: boardId, image_path: path, caption: caption.trim() });
-      if (error) return setMessage(error.message);
-      setCaption('');
-      await load();
+      const res = await fetch(`https://api.openverse.org/v1/images/?license=cc0,pdm&page_size=20&q=${encodeURIComponent(term)}`);
+      if (!res.ok) throw new Error(res.status === 429 ? 'Too many searches. Try again later.' : 'Search failed.');
+      const json = await res.json();
+      setResults(json.results.map((r: any) => ({ id: r.id, title: r.title ?? '', url: r.url, source: r.foreign_landing_url, credit: r.creator ?? '', term })));
+      setMessage(json.results.length ? '' : 'Nothing found.');
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : 'Could not add that photo.');
-    } finally {
-      setBusy(false);
+      setMessage(e instanceof Error ? e.message : 'Search failed.');
     }
   }
 
-  async function removePin(pin: Pin) {
-    const { error } = await supabase.from('pins').delete().eq('id', pin.id);
+  async function toggleLike(pin: Pin) {
+    const { board_id: _, ...row } = pin;
+    const { error } = liked.some((p) => p.id === pin.id)
+      ? await supabase.from('liked_pins').delete().eq('id', pin.id)
+      : await supabase.from('liked_pins').insert(row);
     if (error) return setMessage(error.message);
-    await supabase.storage.from('pins').remove([pin.image_path]);
-    setOpen(null);
     await load();
   }
 
-  async function savePin(pin: Pin, board: Board) {
-    const { error } = await supabase.from('saved_pins').insert({ board_id: board.id, discover_id: pin.id.slice(1) });
-    // 23505 means it is already on that board
-    if (error && error.code !== '23505') return setMessage(error.message);
-    setMessage('');
-    setOpen(null);
-    await load();
-  }
-
-  async function unsavePin(pin: Pin) {
-    const { error } = await supabase.from('saved_pins').delete().eq('board_id', pin.board_id).eq('discover_id', pin.savedId!);
+  async function createBoard() {
+    if (!name.trim() || !picked.length) return setMessage('Name the board and select at least one pin.');
+    const { data, error } = await supabase.from('boards').insert({ name: name.trim() }).select('id').single();
     if (error) return setMessage(error.message);
-    setOpen(null);
+    const moved = await supabase.from('liked_pins').update({ board_id: data.id }).in('id', picked);
+    if (moved.error) return setMessage(moved.error.message);
+    setName('');
     await load();
+    go('boards');
+    setBoardId(data.id);
   }
 
-  const isTopic = TOPICS.includes(boardId ?? '');
-  const shown = (isTopic ? discover : pins).filter((p) => !boardId || p.board_id === boardId);
-  const button = (label: string, onPress: () => void, active = false) => (
-    <Pressable key={label} accessibilityRole="button" onPress={onPress} disabled={busy}
-      style={[styles.chip, { borderColor: active ? colors.interest : colors.border }]}>
+  async function download(pin: Pin) {
+    try {
+      const permission = await MediaLibrary.requestPermissionsAsync(true);
+      if (!permission.granted) return setMessage('Photo access was not allowed.');
+      setMessage('Downloading…');
+      const file = await FileSystem.downloadAsync(pin.url, `${FileSystem.cacheDirectory}pin-${pin.id}.jpg`);
+      if (file.status !== 200) throw new Error();
+      await MediaLibrary.saveToLibraryAsync(file.uri);
+      setMessage('Saved to your gallery.');
+    } catch {
+      setMessage('Could not download that photo.');
+    }
+  }
+
+  const shown = tab === 'feed' ? feed : tab === 'search' ? results : tab === 'liked' ? liked : liked.filter((p) => p.board_id && p.board_id === boardId);
+  const chip = (label: string, onPress: () => void, active = false) => (
+    <Pressable key={label} accessibilityRole="button" onPress={onPress} style={[styles.chip, { borderColor: active ? colors.interest : colors.border }]}>
       <Text style={{ color: colors.ink }}>{label}</Text>
     </Pressable>
   );
-  const input = (value: string, onChange: (v: string) => void, hint: string, max: number) => (
-    <TextInput value={value} onChangeText={onChange} placeholder={hint} placeholderTextColor={colors.muted} maxLength={max}
-      style={[styles.input, { color: colors.ink, borderColor: colors.border }]} />
-  );
+  const input = [styles.input, { color: colors.ink, borderColor: colors.border }];
 
   return (
     <SafeAreaView edges={['top']} style={[styles.screen, { backgroundColor: colors.background }]}>
       <View style={styles.row}>
         <MenuButton />
-        <Text style={[styles.heading, { color: colors.ink }]}>Interest</Text>
+        <TextInput value={query} onChangeText={setQuery} onSubmitEditing={() => void search()} returnKeyType="search"
+          placeholder="Search ideas" placeholderTextColor={colors.muted} style={input} />
+        {chip('Search', () => void search())}
       </View>
-      {message ? <Text style={{ color: colors.error }}>{message}</Text> : null}
+      <View style={styles.row}>
+        {chip('For you', () => go('feed'), tab === 'feed')}
+        {chip('Liked', () => go('liked'), tab === 'liked')}
+        {chip('Boards', () => go('boards'), tab === 'boards')}
+      </View>
+      {message ? <Text style={{ color: colors.muted }}>{message}</Text> : null}
       {open ? (
         <ScrollView contentContainerStyle={styles.column}>
           <Image source={{ uri: open.url }} style={styles.full} contentFit="contain" />
-          <Text style={{ color: colors.ink }}>{open.caption}</Text>
-          {open.source && button(open.credit ? `Source: ${open.credit}` : 'View source', () => void Linking.openURL(open.source!))}
-          {open.savedId ? (
-            button('Remove from board', () => void unsavePin(open))
-          ) : !open.source ? (
-            button('Delete pin', () => void removePin(open))
-          ) : boards.length ? (
-            boards.map((b) => (
-              <View key={b.id}>{button(`Save to ${b.name}`, () => void savePin(open, b))}</View>
-            ))
-          ) : (
-            <Text style={{ color: colors.muted }}>Create a board under My pins to save this.</Text>
-          )}
-          {button('Back', () => setOpen(null))}
+          <Text style={{ color: colors.ink }}>{open.title}</Text>
+          {chip(liked.some((p) => p.id === open.id) ? '♥ Liked' : '♡ Like', () => void toggleLike(open))}
+          {chip('Download', () => void download(open))}
+          {chip(open.credit ? `Source: ${open.credit}` : 'View source', () => void Linking.openURL(open.source))}
+          {chip('Back', () => { setOpen(null); setMessage(''); })}
         </ScrollView>
       ) : (
         <ScrollView contentContainerStyle={styles.column} keyboardShouldPersistTaps="handled">
-          <View style={styles.chips}>
-            {TOPICS.map((t) => button(t, () => { setBoardId(t); setCount(20); }, boardId === t))}
-            {button('My pins', () => setBoardId(null), !boardId)}
-            {boards.map((b) => (
-              <Pressable key={b.id} accessibilityRole="button" onPress={() => setBoardId(b.id)}
-                style={[styles.chip, { borderColor: b.id === boardId ? colors.interest : colors.border }]}>
-                <Text style={{ color: colors.ink }}>{b.name}</Text>
-              </Pressable>
-            ))}
-          </View>
-          <View style={styles.row}>
-            {input(name, setName, 'New board name', 40)}
-            {button('Create', () => void createBoard())}
-          </View>
-          {isTopic ? (
-            <Text style={{ color: colors.muted }}>Public domain photos found through Openverse.</Text>
-          ) : boardId ? (
+          {tab === 'liked' && liked.length > 0 && chip(selecting ? 'Cancel' : 'Select to make a board', () => { setSelecting(!selecting); setPicked([]); })}
+          {selecting && (
             <View style={styles.row}>
-              {input(caption, setCaption, 'Caption (optional)', 200)}
-              {button(busy ? 'Adding…' : 'Add photo', () => void addPin())}
+              <TextInput value={name} onChangeText={setName} maxLength={40} placeholder="Board name" placeholderTextColor={colors.muted} style={input} />
+              {chip(`Create (${picked.length})`, () => void createBoard())}
             </View>
-          ) : (
-            <Text style={{ color: colors.muted }}>Pick or create a board to add photos.</Text>
+          )}
+          {tab === 'boards' && <View style={styles.wrap}>{boards.map((b) => chip(b.name, () => setBoardId(b.id), b.id === boardId))}</View>}
+          {!shown.length && (tab === 'liked' || tab === 'boards') && (
+            <Text style={{ color: colors.muted }}>{tab === 'liked' ? 'Like a pin and it shows up here.' : 'Make boards from your Liked pins.'}</Text>
           )}
           <View style={styles.grid}>
             {[0, 1].map((col) => (
               <View key={col} style={[styles.column, { flex: 1 }]}>
                 {shown.slice(0, count).filter((_, i) => i % 2 === col).map((p) => (
-                  <Pressable key={p.id} accessibilityRole="button" accessibilityLabel={p.caption || 'Pin'} onPress={() => setOpen(p)}>
-                    <Image source={{ uri: p.url }} style={styles.thumb} />
-                    <Text style={{ color: colors.ink }}>{p.caption}</Text>
+                  <Pressable key={p.id} accessibilityRole="button" accessibilityLabel={p.title || 'Pin'}
+                    onPress={() => (selecting ? setPicked((s) => (s.includes(p.id) ? s.filter((x) => x !== p.id) : [...s, p.id])) : setOpen(p))}>
+                    <Image source={{ uri: p.url }} style={[styles.thumb, picked.includes(p.id) && { borderWidth: 4, borderColor: colors.interest }]} />
                   </Pressable>
                 ))}
               </View>
             ))}
           </View>
-          {shown.length > count && button('Show more', () => setCount((c) => c + 20))}
+          {shown.length > count && chip('Show more', () => setCount((c) => c + 20))}
         </ScrollView>
       )}
     </SafeAreaView>
@@ -200,14 +187,13 @@ export default function InterestHub() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, paddingHorizontal: 12 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  heading: { fontSize: 22, fontWeight: '700' },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  screen: { flex: 1, paddingHorizontal: 12, gap: 8 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: { borderWidth: 1, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 8, alignItems: 'center' },
-  input: { flex: 1, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8 },
-  column: { gap: 12, paddingVertical: 8 },
+  input: { flex: 1, borderWidth: 1, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 8 },
+  column: { gap: 10, paddingBottom: 12 },
   grid: { flexDirection: 'row', gap: 10 },
   thumb: { width: '100%', aspectRatio: 3 / 4, borderRadius: 16 },
-  full: { width: '100%', height: 420 },
+  full: { width: '100%', height: 400 },
 });
