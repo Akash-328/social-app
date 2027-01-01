@@ -1,22 +1,15 @@
-
-import React from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { useState } from 'react';
+import { ActivityIndicator, Image, KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { RealmAvatar } from '../cultivation/RealmAvatar';
 import { RealmUsername } from '../cultivation/RealmUsername';
-import { RealmInsignia } from '../cultivation/RealmInsignia';
-import { styles } from './public-feed-styles';
-import type { PublicComment } from '../../lib/public/types';
+import type { PublicComment, PublicPost } from '../../lib/public/types';
 import { timeAgo } from '../../lib/public/utils';
 import { useTheme } from '../../theme';
 
 type PublicCommentsProps = {
+  post: PublicPost;
   postId: string;
   comments: PublicComment[];
   commentsLoading: boolean;
@@ -32,202 +25,106 @@ type PublicCommentsProps = {
   onSubmitComment: () => void;
 };
 
-export function PublicComments({
-  postId,
-  comments,
-  commentsLoading,
-  replyingTo,
-  commentBody,
-  commenting,
-  accent,
-  onOpenProfile,
-  onReply,
-  onCancelReply,
-  onClose,
-  onChangeCommentBody,
-  onSubmitComment,
-}: PublicCommentsProps) {
-  const { colors } = useTheme();
+const nameOf = (item: { author?: PublicComment['author'] }) =>
+  item.author?.display_name || item.author?.username || 'Public user';
 
-  const topLevelComments = comments.filter(
-    (comment) =>
-      comment.post_id === postId && comment.parent_comment_id === null
+export function PublicComments(props: PublicCommentsProps) {
+  const { post, comments, replyingTo, commentBody, commenting, accent } = props;
+  const { colors } = useTheme();
+  const [collapsed, setCollapsed] = useState<string[]>([]);
+  const mine = comments.filter((c) => c.post_id === props.postId);
+  const canSend = !!commentBody.trim() && !commenting;
+
+  function openProfile(id: string) {
+    props.onClose();
+    props.onOpenProfile(id);
+  }
+
+  const byline = (item: PublicComment | PublicPost, size: number) => (
+    <Pressable style={styles.byline} onPress={() => openProfile(item.identity_id)}>
+      <RealmAvatar uri={item.author?.avatar_url} xp={item.author?.cultivationXp ?? 0} size={size} />
+      <RealmUsername username={nameOf(item)} xp={item.author?.cultivationXp ?? 0} showRealm={false} style={styles.name} />
+      <Text style={{ color: colors.muted, fontSize: 12 }}>· {timeAgo(item.created_at)}</Text>
+    </Pressable>
   );
 
-  const renderComment = (comment: PublicComment, isReply = false) => {
-    const name =
-      comment.author?.display_name ||
-      comment.author?.username ||
-      'Public user';
-
-    const xp = comment.author?.cultivationXp ?? 0;
-
-    return (
-      <View
-        key={comment.id}
-        style={[styles.commentRow, isReply && styles.replyRow]}
-      >
-        <Pressable
-          onPress={() => onOpenProfile(comment.identity_id)}
-          hitSlop={5}
-        >
-          <RealmAvatar
-            uri={comment.author?.avatar_url}
-            xp={xp}
-            size={isReply ? 27 : 32}
-          />
-        </Pressable>
-
-        <View style={styles.commentContent}>
-          <View
-            style={[
-              styles.commentBubble,
-              { backgroundColor: colors.muted + '12' },
-            ]}
-          >
-            <View style={styles.commentAuthorLine}>
-              <Pressable
-                onPress={() => onOpenProfile(comment.identity_id)}
-              >
-                <RealmUsername
-                  username={name}
-                  xp={xp}
-                  showRealm={false}
-                  style={styles.commentAuthor}
-                />
+  // Replies nest to any depth; tap a comment to fold its thread.
+  const thread = (parentId: string | null, depth: number): React.ReactNode =>
+    mine.filter((c) => c.parent_comment_id === parentId).map((c) => {
+      const folded = collapsed.includes(c.id);
+      const replies = mine.filter((r) => r.parent_comment_id === c.id).length;
+      return (
+        <View key={c.id} style={depth > 0 && depth < 6 && [styles.nested, { borderLeftColor: colors.border }]}>
+          <Pressable style={styles.comment}
+            onPress={() => setCollapsed((s) => (folded ? s.filter((id) => id !== c.id) : [...s, c.id]))}>
+            {byline(c, 24)}
+            {!folded && <Text style={[styles.body, { color: colors.ink }]}>{c.body}</Text>}
+            {folded ? (
+              <Text style={{ color: colors.muted }}>Folded{replies ? ` · ${replies} replies` : ''}</Text>
+            ) : (
+              <Pressable style={styles.reply} hitSlop={8} onPress={() => props.onReply(c)}>
+                <Text style={{ color: accent, fontWeight: '700' }}>Reply</Text>
               </Pressable>
-
-              <RealmInsignia
-                xp={xp}
-                size="small"
-                showName
-              />
-            </View>
-
-            <Text style={[styles.commentBody, { color: colors.ink }]}>
-              {comment.body}
-            </Text>
-          </View>
-
-          <View style={styles.commentActions}>
-            <Text style={[styles.commentTime, { color: colors.muted }]}>
-              {timeAgo(comment.created_at)}
-            </Text>
-
-            <Pressable onPress={() => onReply(comment)} hitSlop={8}>
-              <Text style={[styles.replyText, { color: accent }]}>
-                Reply
-              </Text>
-            </Pressable>
-          </View>
+            )}
+          </Pressable>
+          {!folded && thread(c.id, depth + 1)}
         </View>
-      </View>
-    );
-  };
+      );
+    });
 
   return (
-    <View
-      style={[
-        styles.commentsPanel,
-        { borderTopColor: colors.muted + '25' },
-      ]}
-    >
-      <View style={styles.commentsHeading}>
-        <View>
-          <Text style={[styles.commentsTitle, { color: colors.ink }]}>
-            Discussion
-          </Text>
-          <Text style={[styles.commentsSubtitle, { color: colors.muted }]}>
-            Join the conversation.
-          </Text>
-        </View>
-
-        <Pressable onPress={onClose} hitSlop={10}>
-          <Text style={{ color: colors.muted, fontSize: 20 }}>×</Text>
-        </Pressable>
-      </View>
-
-      {commentsLoading ? (
-        <View style={styles.commentsLoading}>
-          <ActivityIndicator color={accent} />
-        </View>
-      ) : topLevelComments.length === 0 ? (
-        <Text style={[styles.noComments, { color: colors.muted }]}>
-          No comments yet. Start the discussion.
-        </Text>
-      ) : (
-        <View style={styles.commentList}>
-          {topLevelComments.map((comment) => (
-            <View key={comment.id}>
-              {renderComment(comment)}
-
-              {comments
-                .filter((reply) => reply.parent_comment_id === comment.id)
-                .map((reply) => renderComment(reply, true))}
-            </View>
-          ))}
-        </View>
-      )}
-
-      {replyingTo ? (
-        <View
-          style={[
-            styles.replyingRow,
-            { backgroundColor: accent + '12' },
-          ]}
-        >
-          <Text
-            style={[styles.replyingLabel, { color: colors.ink }]}
-            numberOfLines={1}
-          >
-            Replying to{' '}
-            {replyingTo.author?.display_name ||
-              replyingTo.author?.username ||
-              'user'}
-          </Text>
-
-          <Pressable onPress={onCancelReply} hitSlop={8}>
-            <Text style={{ color: colors.muted, fontSize: 18 }}>×</Text>
+    <Modal visible animationType="slide" onRequestClose={props.onClose}>
+      <SafeAreaView style={[styles.fill, { backgroundColor: colors.background }]}>
+        <KeyboardAvoidingView behavior="padding" style={styles.fill}>
+          <Pressable onPress={props.onClose} style={styles.back} accessibilityRole="button">
+            <Text style={{ color: colors.ink, fontSize: 16 }}>← Back</Text>
           </Pressable>
-        </View>
-      ) : null}
-
-      <View
-        style={[
-          styles.commentComposer,
-          { backgroundColor: colors.muted + '12' },
-        ]}
-      >
-        <TextInput
-          value={commentBody}
-          onChangeText={onChangeCommentBody}
-          placeholder={
-            replyingTo ? 'Write a reply...' : 'Add to the discussion...'
-          }
-          placeholderTextColor={colors.muted}
-          multiline
-          maxLength={2000}
-          editable={!commenting}
-          textAlignVertical="center"
-          style={[styles.commentInput, { color: colors.ink }]}
-        />
-
-        <Pressable
-          onPress={onSubmitComment}
-          disabled={!commentBody.trim() || commenting}
-          style={[
-            styles.sendCommentButton,
-            { backgroundColor: accent },
-            (!commentBody.trim() || commenting) && { opacity: 0.45 },
-          ]}
-        >
-          {commenting ? (
-            <ActivityIndicator size="small" color="#FFFFFF" />
-          ) : (
-            <Text style={{ color: '#FFFFFF', fontSize: 18 }}>↑</Text>
+          <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
+            {byline(post, 36)}
+            {post.body ? <Text style={[styles.postBody, { color: colors.ink }]}>{post.body}</Text> : null}
+            {post.media.map((m) => (m.media_type === 'image' && m.signedUrl
+              ? <Image key={m.id} source={{ uri: m.signedUrl }} style={styles.image} resizeMode="contain" />
+              : null))}
+            <View style={[styles.divider, { borderTopColor: colors.border }]}>
+              <Text style={[styles.name, { color: colors.ink }]}>{mine.length} comments</Text>
+            </View>
+            {props.commentsLoading ? <ActivityIndicator color={accent} />
+              : mine.length ? thread(null, 0)
+              : <Text style={{ color: colors.muted }}>No comments yet. Start the discussion.</Text>}
+          </ScrollView>
+          {replyingTo && (
+            <Pressable style={styles.replying} onPress={props.onCancelReply}>
+              <Text style={{ color: colors.muted }}>Replying to {nameOf(replyingTo)}  ×</Text>
+            </Pressable>
           )}
-        </Pressable>
-      </View>
-    </View>
+          <View style={[styles.composer, { borderTopColor: colors.border }]}>
+            <TextInput value={commentBody} onChangeText={props.onChangeCommentBody} multiline maxLength={2000}
+              placeholder={replyingTo ? 'Write a reply…' : 'Add a comment…'} placeholderTextColor={colors.muted}
+              style={[styles.input, { color: colors.ink, borderColor: colors.border }]} />
+            <Pressable disabled={!canSend} onPress={props.onSubmitComment} accessibilityRole="button">
+              <Text style={{ color: canSend ? accent : colors.muted, fontWeight: '700' }}>{commenting ? '…' : 'Send'}</Text>
+            </Pressable>
+          </View>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    </Modal>
   );
 }
+
+const styles = StyleSheet.create({
+  fill: { flex: 1 },
+  back: { padding: 14 },
+  page: { paddingHorizontal: 14, paddingBottom: 24, gap: 10 },
+  byline: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  name: { fontWeight: '700' },
+  postBody: { fontSize: 17, lineHeight: 25 },
+  image: { width: '100%', height: 320, borderRadius: 14 },
+  divider: { borderTopWidth: 1, paddingTop: 10 },
+  nested: { borderLeftWidth: 2, paddingLeft: 10, marginLeft: 4 },
+  comment: { paddingVertical: 7, gap: 4 },
+  body: { fontSize: 15, lineHeight: 21 },
+  reply: { alignSelf: 'flex-end' },
+  replying: { paddingHorizontal: 14, paddingVertical: 6 },
+  composer: { flexDirection: 'row', alignItems: 'center', gap: 10, borderTopWidth: 1, padding: 10 },
+  input: { flex: 1, maxHeight: 110, borderWidth: 1, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 8 },
+});

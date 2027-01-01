@@ -1182,6 +1182,7 @@ export default function PublicHub() {
                           ]}
                         >
                           <PublicComments
+                            post={post}
                             postId={post.id}
                             comments={comments}
                             commentsLoading={commentsLoading}
