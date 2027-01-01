@@ -9,7 +9,7 @@ import { supabase } from '../../../lib/supabase';
 import { useTheme } from '../../../theme';
 
 type Board = { id: string; name: string };
-type Pin = { id: string; board_id: string; image_path: string; caption: string; url?: string; credit?: string; source?: string };
+type Pin = { id: string; board_id: string; image_path: string; caption: string; url?: string; credit?: string; source?: string; savedId?: string };
 const TOPICS = ['Room', 'Food', 'Study', 'Outfits'];
 
 export default function InterestHub() {
@@ -34,6 +34,13 @@ export default function InterestHub() {
     if (rows.length) {
       const signed = await supabase.storage.from('pins').createSignedUrls(rows.map((r) => r.image_path), 3600);
       rows.forEach((r, i) => { r.url = signed.data?.[i]?.signedUrl ?? undefined; });
+    }
+    const saved = await supabase.from('saved_pins').select('board_id, discover_pins(*)').order('created_at', { ascending: false });
+    if (saved.error) return setMessage(saved.error.message);
+    for (const row of saved.data as any[]) {
+      const d = row.discover_pins;
+      rows.unshift({ id: `s${row.board_id}${d.id}`, savedId: d.id, board_id: row.board_id, image_path: '', caption: d.caption,
+        url: d.image_url, credit: d.credit, source: d.source_url });
     }
     setBoards(b.data ?? []);
     setPins(rows);
@@ -93,6 +100,22 @@ export default function InterestHub() {
     await load();
   }
 
+  async function savePin(pin: Pin, board: Board) {
+    const { error } = await supabase.from('saved_pins').insert({ board_id: board.id, discover_id: pin.id.slice(1) });
+    // 23505 means it is already on that board
+    if (error && error.code !== '23505') return setMessage(error.message);
+    setMessage('');
+    setOpen(null);
+    await load();
+  }
+
+  async function unsavePin(pin: Pin) {
+    const { error } = await supabase.from('saved_pins').delete().eq('board_id', pin.board_id).eq('discover_id', pin.savedId!);
+    if (error) return setMessage(error.message);
+    setOpen(null);
+    await load();
+  }
+
   const isTopic = TOPICS.includes(boardId ?? '');
   const shown = (isTopic ? discover : pins).filter((p) => !boardId || p.board_id === boardId);
   const button = (label: string, onPress: () => void, active = false) => (
@@ -114,16 +137,23 @@ export default function InterestHub() {
       </View>
       {message ? <Text style={{ color: colors.error }}>{message}</Text> : null}
       {open ? (
-        <View style={styles.column}>
+        <ScrollView contentContainerStyle={styles.column}>
           <Image source={{ uri: open.url }} style={styles.full} contentFit="contain" />
           <Text style={{ color: colors.ink }}>{open.caption}</Text>
-          {open.source ? (
-            button(open.credit ? `Source: ${open.credit}` : 'View source', () => void Linking.openURL(open.source!))
-          ) : (
+          {open.source && button(open.credit ? `Source: ${open.credit}` : 'View source', () => void Linking.openURL(open.source!))}
+          {open.savedId ? (
+            button('Remove from board', () => void unsavePin(open))
+          ) : !open.source ? (
             button('Delete pin', () => void removePin(open))
+          ) : boards.length ? (
+            boards.map((b) => (
+              <View key={b.id}>{button(`Save to ${b.name}`, () => void savePin(open, b))}</View>
+            ))
+          ) : (
+            <Text style={{ color: colors.muted }}>Create a board under My pins to save this.</Text>
           )}
           {button('Back', () => setOpen(null))}
-        </View>
+        </ScrollView>
       ) : (
         <ScrollView contentContainerStyle={styles.column} keyboardShouldPersistTaps="handled">
           <View style={styles.chips}>
