@@ -9,14 +9,15 @@ import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, Vie
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { MenuButton } from '../../../components/menu';
+import { fetchMyCommunities, type MyCommunity } from '../../../lib/communities';
 import { identityFor, useIdentities } from '../../../lib/identities';
 import { pickAndCompressPhoto } from '../../../lib/photos';
 import { publishPublicPost } from '../../../lib/public-posts';
 import { supabase } from '../../../lib/supabase';
 import { useTheme } from '../../../theme';
 
-type Pin = { id: string; title: string; url: string; source: string; credit: string; term: string; board_id?: string | null; path?: string };
-type Board = { id: string; name: string };
+type Pin = { id: string; title: string; url: string; source: string; credit: string; term: string; board_id?: string | null; path?: string; yours?: boolean };
+type Board = { id: string; name: string; owner_id: string; community_id: string | null };
 type Tab = 'feed' | 'search' | 'liked' | 'boards';
 const COLS = 'id,title,url,source,credit,term,board_id';
 
@@ -46,6 +47,9 @@ export default function InterestHub() {
   const publicIdentity = identityFor(identities, 'public');
   const [postText, setPostText] = useState<string | null>(null);
   const [posting, setPosting] = useState(false);
+  const [userId, setUserId] = useState('');
+  const [theirs, setTheirs] = useState<Pin[]>([]);
+  const [groups, setGroups] = useState<MyCommunity[]>([]);
   const [mine, setMine] = useState<Pin[]>([]);
   const [adding, setAdding] = useState(false);
   const [hidden, setHidden] = useState<string[]>([]);
@@ -67,19 +71,26 @@ export default function InterestHub() {
   const [message, setMessage] = useState('');
 
   const load = useCallback(async () => {
-    const l = await supabase.from('liked_pins').select(COLS).order('created_at', { ascending: false });
-    const b = await supabase.from('boards').select('id,name').order('created_at');
+    const me = (await supabase.auth.getSession()).data.session?.user.id ?? '';
+    setUserId(me);
+    void fetchMyCommunities().then(setGroups).catch(() => {});
+    const l = await supabase.from('liked_pins').select(`${COLS},owner_id`).order('created_at', { ascending: false });
+    const b = await supabase.from('boards').select('id,name,owner_id,community_id').order('created_at');
     const error = l.error ?? b.error;
     if (error) setMessage(error.message);
-    setLiked(l.data ?? []);
+    // Shared boards also return other members' rows, so keep yours apart.
+    const all = (l.data ?? []) as (Pin & { owner_id: string })[];
+    const own_likes = all.filter((p) => p.owner_id === me).map(({ owner_id: _, ...p }) => p);
+    setLiked(own_likes);
+    setTheirs(all.filter((p) => p.owner_id !== me).map(({ owner_id: _, ...p }) => p));
     // Your own uploads are private, so each needs a temporary link.
-    const own = await supabase.from('pins').select('id,board_id,image_path,caption').order('created_at', { ascending: false });
+    const own = await supabase.from('pins').select('id,owner_id,board_id,image_path,caption').order('created_at', { ascending: false });
     const rows = own.data ?? [];
     const signed = rows.length ? await supabase.storage.from('pins').createSignedUrls(rows.map((r) => r.image_path), 3600) : null;
-    setMine(rows.map((r, i) => ({ id: r.id, board_id: r.board_id, path: r.image_path, title: r.caption,
+    setMine(rows.map((r, i) => ({ id: r.id, board_id: r.board_id, path: r.image_path, title: r.caption, yours: r.owner_id === me,
       url: signed?.data?.[i]?.signedUrl ?? '', source: '', credit: '', term: '' })));
     setBoards(b.data ?? []);
-    return (l.data ?? []) as Pin[];
+    return own_likes as Pin[];
   }, []);
 
   useEffect(() => {
@@ -163,6 +174,13 @@ export default function InterestHub() {
     ]);
   }
 
+  async function share(communityId: string | null) {
+    const { error } = await supabase.from('boards').update({ community_id: communityId }).eq('id', boardId!);
+    if (error) return setMessage(error.message);
+    setMessage(communityId ? 'Shared. Members can see it and add photos.' : 'This board is private again.');
+    await load();
+  }
+
   function report(pin: Pin) {
     Alert.alert('Report this photo?', 'It will also be hidden for you.', [
       { text: 'Cancel', style: 'cancel' },
@@ -239,7 +257,10 @@ export default function InterestHub() {
     }
   }
 
-  const shown = tab === 'feed' ? feed : tab === 'search' ? results : tab === 'liked' ? liked : [...mine, ...liked].filter((p) => p.board_id && p.board_id === boardId);
+  const shown = tab === 'feed' ? feed : tab === 'search' ? results : tab === 'liked' ? liked : [...mine, ...liked, ...theirs].filter((p) => p.board_id && p.board_id === boardId);
+  const board = boards.find((b) => b.id === boardId);
+  const ownsBoard = board?.owner_id === userId;
+  const canDelete = !!open?.path && (!!open.yours || ownsBoard);
   const chip = (label: string, onPress: () => void, active = false) => (
     <Pressable key={label} accessibilityRole="button" onPress={onPress} style={[styles.chip, { borderColor: active ? colors.interest : colors.border }]}>
       <Text style={{ color: colors.ink }}>{label}</Text>
@@ -297,7 +318,7 @@ export default function InterestHub() {
           <View>
             <Image source={{ uri: open.url }} style={[styles.full, { aspectRatio: ratios[open.id] ?? 0.75 }]} contentFit="cover" cachePolicy="memory-disk" />
             <View style={styles.top}>{icon('arrow-back', 'Back', () => { setOpen(null); setPostText(null); setMessage(''); })}
-              {open.path ? icon('trash-outline', 'Delete photo', () => removeMine(open)) : icon('flag-outline', 'Report and hide', () => report(open))}</View>
+              {canDelete ? icon('trash-outline', 'Delete photo', () => removeMine(open)) : icon('flag-outline', 'Report and hide', () => report(open))}</View>
             <View style={styles.bottom}>
               {!open.path && icon(liked.some((p) => p.id === open.id) ? 'heart' : 'heart-outline', 'Like', () => void toggleLike(open))}
               {icon('download-outline', 'Download', () => void download(open))}
@@ -328,7 +349,14 @@ export default function InterestHub() {
               {chip(`Create (${picked.length})`, () => void createBoard())}
             </View>
           )}
-          {tab === 'boards' && <View style={styles.wrap}>{boards.map((b) => chip(b.name, () => setBoardId(b.id), b.id === boardId))}</View>}
+          {tab === 'boards' && <View style={styles.wrap}>{boards.map((b) => chip(b.community_id ? `${b.name} · shared` : b.name, () => setBoardId(b.id), b.id === boardId))}</View>}
+          {tab === 'boards' && board && ownsBoard && (
+            <View style={styles.wrap}>
+              {board.community_id
+                ? chip('Make private', () => void share(null))
+                : groups.map((g) => chip(`Share with ${g.name}`, () => void share(g.community_id)))}
+            </View>
+          )}
           {tab === 'boards' && boardId && chip(adding ? 'Adding…' : '+ Add photo', () => void addPhoto())}
           {!visible.length && (tab === 'liked' || tab === 'boards') && (
             <Text style={{ color: colors.muted }}>{tab === 'liked' ? 'Like a pin and it shows up here.' : 'Make a board from Liked pins, then add your own photos.'}</Text>
