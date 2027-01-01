@@ -10,6 +10,7 @@ import { useTheme } from '../../theme';
 
 type PublicCommentsProps = {
   post: PublicPost;
+  highlightId?: string | null;
   postId: string;
   comments: PublicComment[];
   commentsLoading: boolean;
@@ -50,12 +51,15 @@ export function PublicComments(props: PublicCommentsProps) {
 
   // Replies nest to any depth; tap a comment to fold its thread.
   const thread = (parentId: string | null, depth: number): React.ReactNode =>
-    mine.filter((c) => c.parent_comment_id === parentId).map((c) => {
+    mine.filter((c) => c.parent_comment_id === parentId).map((c, index, siblings) => {
       const folded = collapsed.includes(c.id);
       const replies = mine.filter((r) => r.parent_comment_id === c.id).length;
       return (
-        <View key={c.id} style={depth > 0 && depth < 6 && [styles.nested, { borderLeftColor: colors.border }]}>
-          <Pressable style={styles.comment}
+        <View key={c.id} style={depth > 0 && depth < 6 && styles.nested}>
+          {/* Curve into this reply, then carry the line down to the next one. */}
+          {depth > 0 && depth < 6 && <View style={[styles.elbow, { borderColor: colors.muted }]} />}
+          {depth > 0 && depth < 6 && index < siblings.length - 1 && <View style={[styles.trunk, { backgroundColor: colors.muted }]} />}
+          <Pressable style={[styles.comment, c.id === props.highlightId && { backgroundColor: accent + '22', borderRadius: 10 }]}
             onPress={() => setCollapsed((s) => (folded ? s.filter((id) => id !== c.id) : [...s, c.id]))}>
             {byline(c, 24)}
             {!folded && <Text style={[styles.body, { color: colors.ink }]}>{c.body}</Text>}
@@ -120,7 +124,9 @@ const styles = StyleSheet.create({
   postBody: { fontSize: 17, lineHeight: 25 },
   image: { width: '100%', height: 320, borderRadius: 14 },
   divider: { borderTopWidth: 1, paddingTop: 10 },
-  nested: { borderLeftWidth: 2, paddingLeft: 10, marginLeft: 4 },
+  nested: { marginLeft: 11, paddingLeft: 18 },
+  elbow: { position: 'absolute', left: 0, top: 0, width: 15, height: 19, borderLeftWidth: 2, borderBottomWidth: 2, borderBottomLeftRadius: 10, opacity: 0.4 },
+  trunk: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 2, opacity: 0.4 },
   comment: { paddingVertical: 7, gap: 4 },
   body: { fontSize: 15, lineHeight: 21 },
   reply: { alignSelf: 'flex-end' },
