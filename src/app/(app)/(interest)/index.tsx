@@ -1,10 +1,11 @@
+import { Ionicons } from '@expo/vector-icons';
 import { decode } from 'base64-arraybuffer';
 import { Image } from 'expo-image';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as MediaLibrary from 'expo-media-library/legacy';
 import { useCallback, useEffect, useState } from 'react';
-import { Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { MenuButton } from '../../../components/menu';
@@ -31,6 +32,8 @@ export default function InterestHub() {
   const publicIdentity = identityFor(identities, 'public');
   const [postText, setPostText] = useState<string | null>(null);
   const [posting, setPosting] = useState(false);
+  const [hidden, setHidden] = useState<string[]>([]);
+  const [ratios, setRatios] = useState<Record<string, number>>({});
   const [tab, setTab] = useState<Tab>('feed');
   const [discover, setDiscover] = useState<Pin[]>([]);
   const [feed, setFeed] = useState<Pin[]>([]);
@@ -59,6 +62,8 @@ export default function InterestHub() {
 
   useEffect(() => {
     void (async () => {
+      const reports = await supabase.from('pin_reports').select('pin_id');
+      setHidden((reports.data ?? []).map((r) => r.pin_id));
       const mine = await load();
       const { data, error } = await supabase.from('discover_pins').select('*').limit(400);
       if (error) return setMessage(error.message);
@@ -90,6 +95,18 @@ export default function InterestHub() {
     } finally {
       setPosting(false);
     }
+  }
+
+  function report(pin: Pin) {
+    Alert.alert('Report this photo?', 'It will also be hidden for you.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Report', style: 'destructive', onPress: async () => {
+        const { error } = await supabase.from('pin_reports').insert({ pin_id: pin.id, url: pin.url });
+        if (error && error.code !== '23505') return setMessage(error.message);
+        setHidden((h) => [...h, pin.id]);
+        setOpen(null);
+      } },
+    ]);
   }
 
   function go(next: Tab) {
@@ -162,6 +179,37 @@ export default function InterestHub() {
       <Text style={{ color: colors.ink }}>{label}</Text>
     </Pressable>
   );
+  const icon = (name: keyof typeof Ionicons.glyphMap, label: string, onPress: () => void) => (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={styles.icon}>
+      <Ionicons name={name} size={22} color="#FFFFFF" />
+    </Pressable>
+  );
+  // Each photo keeps its own shape, which gives the staggered Pinterest look.
+  const grid = (pins: Pin[]) => (
+    <View style={styles.grid}>
+      {[0, 1].map((col) => (
+        <View key={col} style={[styles.column, { flex: 1 }]}>
+          {pins.filter((_, i) => i % 2 === col).map((p) => (
+            <Pressable key={p.id} accessibilityRole="button" accessibilityLabel={p.title || 'Pin'}
+              onPress={() => {
+                if (selecting) return setPicked((s) => (s.includes(p.id) ? s.filter((x) => x !== p.id) : [...s, p.id]));
+                setOpen(p); setPostText(null); setMessage('');
+              }}>
+              <Image source={{ uri: p.url }} cachePolicy="memory-disk"
+                onLoad={(e) => {
+                  const ratio = Math.max(0.6, Math.min(1.5, e.source.width / e.source.height));
+                  // Unchanged value: return the same object so nothing re-renders.
+                  setRatios((r) => (r[p.id] === ratio ? r : { ...r, [p.id]: ratio }));
+                }}
+                style={[styles.thumb, { aspectRatio: ratios[p.id] ?? 0.75 }, picked.includes(p.id) && { borderWidth: 4, borderColor: colors.interest }]} />
+            </Pressable>
+          ))}
+        </View>
+      ))}
+    </View>
+  );
+  const visible = shown.filter((p) => !hidden.includes(p.id));
+  const related = open ? rank(discover.filter((p) => p.id !== open.id && !hidden.includes(p.id)), wordsIn(`${open.title} ${open.term}`)).slice(0, 20) : [];
   const input = [styles.input, { color: colors.ink, borderColor: colors.border }];
 
   return (
@@ -179,26 +227,34 @@ export default function InterestHub() {
       </View>
       {message ? <Text style={{ color: colors.muted }}>{message}</Text> : null}
       {open ? (
-        <ScrollView contentContainerStyle={styles.column}>
-          <Image source={{ uri: open.url }} style={styles.full} contentFit="contain" />
-          <Text style={{ color: colors.ink }}>{open.title}</Text>
-          {chip(liked.some((p) => p.id === open.id) ? '♥ Liked' : '♡ Like', () => void toggleLike(open))}
-          {chip('Download', () => void download(open))}
-          {chip(open.credit ? `Source: ${open.credit}` : 'View source', () => void Linking.openURL(open.source))}
-          {postText === null ? (
-            chip('Post to Public', () => setPostText(''))
-          ) : (
-            <>
+        <ScrollView key={open.id} contentContainerStyle={styles.column} keyboardShouldPersistTaps="handled">
+          <View>
+            <Image source={{ uri: open.url }} style={[styles.full, { aspectRatio: ratios[open.id] ?? 0.75 }]} contentFit="cover" cachePolicy="memory-disk" />
+            <View style={styles.top}>{icon('arrow-back', 'Back', () => { setOpen(null); setPostText(null); setMessage(''); })}
+              {icon('flag-outline', 'Report and hide', () => report(open))}</View>
+            <View style={styles.bottom}>
+              {icon(liked.some((p) => p.id === open.id) ? 'heart' : 'heart-outline', 'Like', () => void toggleLike(open))}
+              {icon('download-outline', 'Download', () => void download(open))}
+              {icon('paper-plane-outline', 'Post to Public', () => setPostText((t) => (t === null ? '' : null)))}
+              {icon('link-outline', 'View source', () => void Linking.openURL(open.source))}
+            </View>
+          </View>
+          <Text style={{ color: colors.ink }}>{open.title}{open.credit ? ` · ${open.credit}` : ''}</Text>
+          {postText !== null && (
+            <View style={styles.row}>
               <TextInput value={postText} onChangeText={setPostText} maxLength={500} placeholder="Say something (optional)"
-                placeholderTextColor={colors.muted} style={[styles.input, { flex: 0, color: colors.ink, borderColor: colors.border }]} />
-              {chip(posting ? 'Posting…' : 'Post now', () => { if (!posting) void post(open); }, true)}
-              {chip('Cancel', () => setPostText(null))}
-            </>
+                placeholderTextColor={colors.muted} style={[styles.input, { color: colors.ink, borderColor: colors.border }]} />
+              {chip(posting ? 'Posting…' : 'Post', () => { if (!posting) void post(open); }, true)}
+            </View>
           )}
-          {chip('Back', () => { setOpen(null); setPostText(null); setMessage(''); })}
+          <Text style={[styles.more, { color: colors.ink }]}>More like this</Text>
+          {grid(related)}
         </ScrollView>
       ) : (
-        <ScrollView contentContainerStyle={styles.column} keyboardShouldPersistTaps="handled">
+        <ScrollView contentContainerStyle={styles.column} keyboardShouldPersistTaps="handled" scrollEventThrottle={200}
+          onScroll={({ nativeEvent: n }) => {
+            if (n.contentOffset.y + n.layoutMeasurement.height > n.contentSize.height - 600 && count < visible.length) setCount((c) => c + 20);
+          }}>
           {tab === 'liked' && liked.length > 0 && chip(selecting ? 'Cancel' : 'Select to make a board', () => { setSelecting(!selecting); setPicked([]); })}
           {selecting && (
             <View style={styles.row}>
@@ -207,22 +263,10 @@ export default function InterestHub() {
             </View>
           )}
           {tab === 'boards' && <View style={styles.wrap}>{boards.map((b) => chip(b.name, () => setBoardId(b.id), b.id === boardId))}</View>}
-          {!shown.length && (tab === 'liked' || tab === 'boards') && (
+          {!visible.length && (tab === 'liked' || tab === 'boards') && (
             <Text style={{ color: colors.muted }}>{tab === 'liked' ? 'Like a pin and it shows up here.' : 'Make boards from your Liked pins.'}</Text>
           )}
-          <View style={styles.grid}>
-            {[0, 1].map((col) => (
-              <View key={col} style={[styles.column, { flex: 1 }]}>
-                {shown.slice(0, count).filter((_, i) => i % 2 === col).map((p) => (
-                  <Pressable key={p.id} accessibilityRole="button" accessibilityLabel={p.title || 'Pin'}
-                    onPress={() => (selecting ? setPicked((s) => (s.includes(p.id) ? s.filter((x) => x !== p.id) : [...s, p.id])) : setOpen(p))}>
-                    <Image source={{ uri: p.url }} style={[styles.thumb, picked.includes(p.id) && { borderWidth: 4, borderColor: colors.interest }]} />
-                  </Pressable>
-                ))}
-              </View>
-            ))}
-          </View>
-          {shown.length > count && chip('Show more', () => setCount((c) => c + 20))}
+          {grid(visible.slice(0, count))}
         </ScrollView>
       )}
     </SafeAreaView>
@@ -237,6 +281,10 @@ const styles = StyleSheet.create({
   input: { flex: 1, borderWidth: 1, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 8 },
   column: { gap: 10, paddingBottom: 12 },
   grid: { flexDirection: 'row', gap: 10 },
-  thumb: { width: '100%', aspectRatio: 3 / 4, borderRadius: 16 },
-  full: { width: '100%', height: 400 },
+  thumb: { width: '100%', borderRadius: 16 },
+  full: { width: '100%', borderRadius: 24 },
+  top: { position: 'absolute', top: 10, left: 10, right: 10, flexDirection: 'row', justifyContent: 'space-between' },
+  bottom: { position: 'absolute', bottom: 10, left: 0, right: 0, flexDirection: 'row', justifyContent: 'center', gap: 14 },
+  icon: { width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center' },
+  more: { fontSize: 17, fontWeight: '700' },
 });
