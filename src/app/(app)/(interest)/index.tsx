@@ -1,11 +1,15 @@
+import { decode } from 'base64-arraybuffer';
 import { Image } from 'expo-image';
 import * as FileSystem from 'expo-file-system/legacy';
+import * as ImageManipulator from 'expo-image-manipulator';
 import * as MediaLibrary from 'expo-media-library/legacy';
 import { useCallback, useEffect, useState } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { MenuButton } from '../../../components/menu';
+import { identityFor, useIdentities } from '../../../lib/identities';
+import { publishPublicPost } from '../../../lib/public-posts';
 import { supabase } from '../../../lib/supabase';
 import { useTheme } from '../../../theme';
 
@@ -23,6 +27,10 @@ const wordsIn = (text: string) => text.toLowerCase().split(/\W+/).filter((w) => 
 
 export default function InterestHub() {
   const { colors } = useTheme();
+  const { identities } = useIdentities();
+  const publicIdentity = identityFor(identities, 'public');
+  const [postText, setPostText] = useState<string | null>(null);
+  const [posting, setPosting] = useState(false);
   const [tab, setTab] = useState<Tab>('feed');
   const [discover, setDiscover] = useState<Pin[]>([]);
   const [feed, setFeed] = useState<Pin[]>([]);
@@ -60,7 +68,32 @@ export default function InterestHub() {
     })();
   }, [load]);
 
+  // Nothing reaches Public unless you press Post here.
+  async function post(pin: Pin) {
+    if (!publicIdentity) return setMessage('Set up your Public identity first.');
+    setPosting(true);
+    setMessage('Posting…');
+    try {
+      const file = await FileSystem.downloadAsync(pin.url, `${FileSystem.cacheDirectory}post-${pin.id}.jpg`);
+      if (file.status !== 200) throw new Error();
+      const small = await ImageManipulator.manipulateAsync(file.uri, [{ resize: { width: 1600 } }], { compress: 0.7, format: ImageManipulator.SaveFormat.JPEG });
+      const bytes = decode(await FileSystem.readAsStringAsync(small.uri, { encoding: FileSystem.EncodingType.Base64 }));
+      const result = await publishPublicPost(publicIdentity.id, postText ?? '', {
+        type: 'image', arrayBuffer: bytes, mimeType: 'image/jpeg', extension: 'jpg',
+        fileSizeBytes: bytes.byteLength, width: small.width, height: small.height, durationMs: null,
+      });
+      if (result.error) return setMessage(result.error);
+      setPostText(null);
+      setMessage('Posted to Public.');
+    } catch {
+      setMessage('Could not post that photo.');
+    } finally {
+      setPosting(false);
+    }
+  }
+
   function go(next: Tab) {
+    setPostText(null);
     setTab(next);
     setOpen(null);
     setCount(20);
@@ -152,7 +185,17 @@ export default function InterestHub() {
           {chip(liked.some((p) => p.id === open.id) ? '♥ Liked' : '♡ Like', () => void toggleLike(open))}
           {chip('Download', () => void download(open))}
           {chip(open.credit ? `Source: ${open.credit}` : 'View source', () => void Linking.openURL(open.source))}
-          {chip('Back', () => { setOpen(null); setMessage(''); })}
+          {postText === null ? (
+            chip('Post to Public', () => setPostText(''))
+          ) : (
+            <>
+              <TextInput value={postText} onChangeText={setPostText} maxLength={500} placeholder="Say something (optional)"
+                placeholderTextColor={colors.muted} style={[styles.input, { flex: 0, color: colors.ink, borderColor: colors.border }]} />
+              {chip(posting ? 'Posting…' : 'Post now', () => { if (!posting) void post(open); }, true)}
+              {chip('Cancel', () => setPostText(null))}
+            </>
+          )}
+          {chip('Back', () => { setOpen(null); setPostText(null); setMessage(''); })}
         </ScrollView>
       ) : (
         <ScrollView contentContainerStyle={styles.column} keyboardShouldPersistTaps="handled">
