@@ -62,7 +62,7 @@ export function RealmAvatar({
         : size + 9;
 
   useEffect(() => {
-    if (!isQiRealm) {
+    if (!isQiRealm || size <= 36) {
       return;
     }
 
@@ -151,6 +151,7 @@ export function RealmAvatar({
       particlePulse.stopAnimation();
     };
   }, [
+    size,
     isQiRealm,
     isHighRealm,
     isHeavenlyRealm,
@@ -203,6 +204,24 @@ export function RealmAvatar({
     inputRange: [0, 1],
     outputRange: [0.75, 1.2],
   });
+
+  // Small avatars (comments, lists) are a plain ring: no aura or animation.
+  if (size <= 36) {
+    return (
+      <View
+        style={[
+          { width: size, height: size, borderRadius: size / 2, borderWidth: 1.5, borderColor: realm.color, backgroundColor: realm.backgroundColor, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+          style,
+        ]}
+      >
+        {imageSource ? (
+          <Image source={imageSource} style={{ width: size - 3, height: size - 3, borderRadius: size / 2 }} />
+        ) : (
+          <Text style={{ color: realm.color, fontSize: size * 0.5 }}>{realm.symbol}</Text>
+        )}
+      </View>
+    );
+  }
 
   return (
     <View

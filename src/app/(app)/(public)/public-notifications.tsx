@@ -174,7 +174,10 @@ export default function PublicNotificationsScreen() {
       } as never);
     } else {
       // Post actions open your Public feed where posts and discussions appear.
-      router.push('/(app)/(public)' as never);
+      router.push({
+        pathname: '/(app)/(public)',
+        params: { postId: item.post_id ?? '', commentId: item.comment_id ?? '' },
+      } as never);
     }
   }
 

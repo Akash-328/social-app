@@ -84,7 +84,17 @@ export function PushNotificationRegistrar() {
       }
 
       if (typeof data.notificationId === 'string' && data.notificationId) {
-        router.push('/public-notifications' as never);
+        // Look up which post the notification is about.
+        void supabase
+          .from('public_notifications')
+          .select('post_id, comment_id')
+          .eq('id', data.notificationId)
+          .maybeSingle()
+          .then(({ data: row }) => {
+            router.push((row?.post_id
+              ? { pathname: '/(app)/(public)', params: { postId: row.post_id, commentId: row.comment_id ?? '' } }
+              : '/public-notifications') as never);
+          });
       }
     };
   }, [loading, session?.user.id, router]);

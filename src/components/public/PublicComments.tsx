@@ -51,14 +51,11 @@ export function PublicComments(props: PublicCommentsProps) {
 
   // Replies nest to any depth; tap a comment to fold its thread.
   const thread = (parentId: string | null, depth: number): React.ReactNode =>
-    mine.filter((c) => c.parent_comment_id === parentId).map((c, index, siblings) => {
+    mine.filter((c) => c.parent_comment_id === parentId).map((c) => {
       const folded = collapsed.includes(c.id);
       const replies = mine.filter((r) => r.parent_comment_id === c.id).length;
       return (
-        <View key={c.id} style={depth > 0 && depth < 6 && styles.nested}>
-          {/* Curve into this reply, then carry the line down to the next one. */}
-          {depth > 0 && depth < 6 && <View style={[styles.elbow, { borderColor: colors.muted }]} />}
-          {depth > 0 && depth < 6 && index < siblings.length - 1 && <View style={[styles.trunk, { backgroundColor: colors.muted }]} />}
+        <View key={c.id} style={depth > 0 && depth < 6 && [styles.nested, { borderLeftColor: colors.border }]}>
           <Pressable style={[styles.comment, c.id === props.highlightId && { backgroundColor: accent + '22', borderRadius: 10 }]}
             onPress={() => setCollapsed((s) => (folded ? s.filter((id) => id !== c.id) : [...s, c.id]))}>
             {byline(c, 24)}
@@ -67,7 +64,7 @@ export function PublicComments(props: PublicCommentsProps) {
               <Text style={{ color: colors.muted }}>Folded{replies ? ` · ${replies} replies` : ''}</Text>
             ) : (
               <Pressable style={styles.reply} hitSlop={8} onPress={() => props.onReply(c)}>
-                <Text style={{ color: accent, fontWeight: '700' }}>Reply</Text>
+                <Text style={{ color: colors.muted, fontSize: 12, fontWeight: '700' }}>↩ Reply</Text>
               </Pressable>
             )}
           </Pressable>
@@ -84,7 +81,7 @@ export function PublicComments(props: PublicCommentsProps) {
             <Text style={{ color: colors.ink, fontSize: 16 }}>← Back</Text>
           </Pressable>
           <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
-            {byline(post, 36)}
+            {byline(post, 32)}
             {post.body ? <Text style={[styles.postBody, { color: colors.ink }]}>{post.body}</Text> : null}
             {post.media.map((m) => (m.media_type === 'image' && m.signedUrl
               ? <Image key={m.id} source={{ uri: m.signedUrl }} style={styles.image} resizeMode="contain" />
@@ -124,10 +121,8 @@ const styles = StyleSheet.create({
   postBody: { fontSize: 17, lineHeight: 25 },
   image: { width: '100%', height: 320, borderRadius: 14 },
   divider: { borderTopWidth: 1, paddingTop: 10 },
-  nested: { marginLeft: 11, paddingLeft: 18 },
-  elbow: { position: 'absolute', left: 0, top: 0, width: 15, height: 19, borderLeftWidth: 2, borderBottomWidth: 2, borderBottomLeftRadius: 10, opacity: 0.4 },
-  trunk: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 2, opacity: 0.4 },
-  comment: { paddingVertical: 7, gap: 4 },
+  nested: { marginLeft: 11, paddingLeft: 12, borderLeftWidth: 1 },
+  comment: { paddingVertical: 6, gap: 3 },
   body: { fontSize: 15, lineHeight: 21 },
   reply: { alignSelf: 'flex-end' },
   replying: { paddingHorizontal: 14, paddingVertical: 6 },

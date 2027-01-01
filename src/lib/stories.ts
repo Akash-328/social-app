@@ -1,5 +1,6 @@
 import { readCache, writeCache } from './cache';
-import { sendMessage, startOrGetConversation } from './messaging';
+import { startOrGetConversation } from './messaging';
+import { queueMessage } from './outbox';
 import { pickAndCompressPhoto } from './photos';
 import type { Status } from './status';
 import { supabase } from './supabase';
@@ -63,9 +64,11 @@ export async function deleteStory(status: Status) {
 }
 
 /** A reply arrives as a normal private message that names the story. */
-export async function replyToStory(status: Status, text: string) {
+export async function replyToStory(status: Status, myIdentityId: string, text: string) {
   const chat = await startOrGetConversation(status.author_username);
   if (!chat.conversationId) return chat.error;
   const about = status.body ? `“${status.body.slice(0, 40)}”` : 'your story';
-  return (await sendMessage(chat.conversationId, `Replied to ${about}:\n${text}`)).error;
+  // Same send path as the chat screen: shows at once and retries if offline.
+  queueMessage(chat.conversationId, myIdentityId, `Replied to ${about}:\n${text}`, null);
+  return null;
 }

@@ -139,9 +139,9 @@ export function StoryViewer({
 
   async function sendReply() {
     const text = reply.trim();
-    if (!text) return;
+    if (!text || !myIdentityId) return;
     setReply('');
-    const error = await replyToStory(story, text);
+    const error = await replyToStory(story, myIdentityId, text);
     if (error) setReply(text);
     setNotice(error ?? 'Reply sent');
   }

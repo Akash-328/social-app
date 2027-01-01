@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -541,6 +541,21 @@ export default function PublicHub() {
 
     await loadComments(postId);
   };
+
+  // A tapped notification opens that post's discussion.
+  const target = useLocalSearchParams<{ postId?: string; commentId?: string }>();
+  const [highlightId, setHighlightId] = useState<string | null>(null);
+  useEffect(() => {
+    const postId = target.postId;
+    if (!postId || !posts.some((post) => post.id === postId)) return;
+    setExpandedPostId(postId);
+    setHighlightId(target.commentId || null);
+    setReplyingTo(null);
+    setCommentBody('');
+    setComments([]);
+    void loadComments(postId);
+    router.setParams({ postId: '', commentId: '' });
+  }, [target.postId, target.commentId, posts]);
 
   const handleSubmitComment = async () => {
     const trimmed = commentBody.trim();
@@ -1183,6 +1198,7 @@ export default function PublicHub() {
                         >
                           <PublicComments
                             post={post}
+                            highlightId={highlightId}
                             postId={post.id}
                             comments={comments}
                             commentsLoading={commentsLoading}
