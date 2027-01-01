@@ -303,18 +303,25 @@ export default function InterestHub() {
     <SafeAreaView edges={['top']} style={[styles.screen, { backgroundColor: colors.background }]}>
       <View style={styles.row}>
         <MenuButton />
-        <TextInput value={query} onChangeText={setQuery} onSubmitEditing={() => void search()} returnKeyType="search"
-          placeholder="Search ideas" placeholderTextColor={colors.muted} style={input} />
-        {chip('Search', () => void search())}
+        {tab === 'search' ? (
+          <>
+            <TextInput value={query} onChangeText={setQuery} onSubmitEditing={() => void search()} returnKeyType="search"
+              placeholder="Search ideas" placeholderTextColor={colors.muted} style={input} />
+            {chip('Search', () => void search())}
+          </>
+        ) : (
+          <Text style={[styles.more, { color: colors.ink }]}>{tab === 'feed' ? 'For you' : 'Saved'}</Text>
+        )}
       </View>
-      <View style={styles.row}>
-        {chip('For you', () => go('feed'), tab === 'feed')}
-        {chip('Liked', () => go('liked'), tab === 'liked')}
-        {chip('Boards', () => go('boards'), tab === 'boards')}
-      </View>
+      {(tab === 'liked' || tab === 'boards') && (
+        <View style={styles.row}>
+          {chip('Liked', () => go('liked'), tab === 'liked')}
+          {chip('Boards', () => go('boards'), tab === 'boards')}
+        </View>
+      )}
       {message ? <Text style={{ color: colors.muted }}>{message}</Text> : null}
       {open ? (
-        <ScrollView key={open.id} contentContainerStyle={styles.column} keyboardShouldPersistTaps="handled">
+        <ScrollView key={open.id} contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
           <View>
             <Image source={{ uri: open.url }} style={[styles.full, { aspectRatio: ratios[open.id] ?? 0.75 }]} contentFit="cover" cachePolicy="memory-disk" />
             <View style={styles.top}>{icon('arrow-back', 'Back', () => { setOpen(null); setPostText(null); setMessage(''); })}
@@ -338,7 +345,7 @@ export default function InterestHub() {
           {grid(related)}
         </ScrollView>
       ) : (
-        <ScrollView contentContainerStyle={styles.column} keyboardShouldPersistTaps="handled" scrollEventThrottle={200}
+        <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled" scrollEventThrottle={200}
           onScroll={({ nativeEvent: n }) => {
             if (n.contentOffset.y + n.layoutMeasurement.height > n.contentSize.height - 600 && count < visible.length) setCount((c) => c + 20);
           }}>
@@ -364,6 +371,19 @@ export default function InterestHub() {
           {grid(visible.slice(0, count))}
         </ScrollView>
       )}
+      <View style={styles.nav} pointerEvents="box-none">
+        {([
+          ['Home', 'home', tab === 'feed', 'feed'],
+          ['Search', 'search', tab === 'search', 'search'],
+          ['Saved', 'person', tab === 'liked' || tab === 'boards', 'liked'],
+        ] as const).map(([label, glyph, active, next]) => (
+          <Pressable key={label} accessibilityRole="button" accessibilityState={{ selected: active }} onPress={() => go(next)}
+            style={[styles.navItem, { backgroundColor: colors.background, borderColor: active ? colors.interest : colors.border }]}>
+            <Ionicons name={active ? glyph : `${glyph}-outline`} size={22} color={active ? colors.interest : colors.ink} />
+            <Text style={{ color: active ? colors.interest : colors.ink, fontSize: 11 }}>{label}</Text>
+          </Pressable>
+        ))}
+      </View>
     </SafeAreaView>
   );
 }
@@ -375,6 +395,9 @@ const styles = StyleSheet.create({
   chip: { borderWidth: 1, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 8, alignItems: 'center' },
   input: { flex: 1, borderWidth: 1, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 8 },
   column: { gap: 10, paddingBottom: 12 },
+  page: { gap: 10, paddingBottom: 90 },
+  nav: { position: 'absolute', bottom: 10, left: 0, right: 0, flexDirection: 'row', justifyContent: 'center', gap: 10 },
+  navItem: { width: 76, paddingVertical: 8, borderRadius: 18, borderWidth: 1, alignItems: 'center', gap: 2 },
   grid: { flexDirection: 'row', gap: 10 },
   thumb: { width: '100%', borderRadius: 16 },
   full: { width: '100%', borderRadius: 24 },
