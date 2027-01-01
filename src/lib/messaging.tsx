@@ -45,6 +45,17 @@ function uniqueChannelName(base: string): string {
   return `${base}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
 }
 
+/** Puts each group's photo where the chat list and header look for a picture. */
+export async function withGroupPhotos(list: ConversationSummary[]): Promise<ConversationSummary[]> {
+  const ids = list.filter((c) => c.group_name).map((c) => c.conversation_id);
+  if (ids.length === 0) return list;
+  const { data } = await supabase.from('conversations').select('id, photo_path').in('id', ids);
+  const photos = new Map((data ?? []).map((g) => [g.id as string, g.photo_path as string | null]));
+  return list.map((c) =>
+    c.group_name ? { ...c, other_avatar_url: photos.get(c.conversation_id) ?? c.other_avatar_url } : c
+  );
+}
+
 export async function fetchConversations(): Promise<ConversationSummary[]> {
   const { data, error } = await supabase
     .from('my_conversations_v2')
@@ -52,7 +63,7 @@ export async function fetchConversations(): Promise<ConversationSummary[]> {
     .order('last_message_at', { ascending: false, nullsFirst: false });
 
   if (error) throw error;
-  return (data ?? []) as ConversationSummary[];
+  return withGroupPhotos((data ?? []) as ConversationSummary[]);
 }
 
 export async function startOrGetConversation(

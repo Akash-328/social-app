@@ -33,6 +33,7 @@ import {
   fetchConversations,
   deleteMessageForEveryone,
   fetchMessages,
+  withGroupPhotos,
   fetchPinnedMessages,
   hideMessageForMe,
   pinMessage,
@@ -544,7 +545,8 @@ export default function Conversation() {
         if (summaryError) throw summaryError;
         if (!active) return;
 
-        const found = (data as ConversationSummary | null) ?? null;
+        const found = data ? (await withGroupPhotos([data as ConversationSummary]))[0] : null;
+        if (!active) return;
         setConversation(found);
         if (found) {
           seenChats.set(id, found);
@@ -1282,6 +1284,7 @@ export default function Conversation() {
           conversationId={id}
           title={conversation?.group_name ?? title}
           description={group.description}
+          photoUrl={headerPhotoUrl}
           members={group.members}
           myId={myIdentityId}
           onClose={() => setProfileOpen(false)}
@@ -1289,7 +1292,12 @@ export default function Conversation() {
             void group.reload();
             void fetchConversations().then((all) => {
               const found = all.find((c) => c.conversation_id === id);
-              if (found) setConversation(found);
+              if (!found) return;
+              setConversation(found);
+              const path = found.other_avatar_url;
+              if (path) {
+                void createAvatarSignedUrls([path]).then((urls) => setHeaderPhotoUrl(urls.get(path) ?? null));
+              }
             });
           }}
           onLeft={() => {

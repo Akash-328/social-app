@@ -1,11 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
-import { Switch, Alert, Modal, Pressable, ScrollView, Share, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Image, Switch, Alert, Modal, Pressable, ScrollView, Share, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { fetchFriends, type FriendEntry } from '../../lib/friends';
 import { nameColor, type Member } from '../../lib/groups';
 import { addGroupMember, leaveConversation } from '../../lib/messaging';
+import { pickAndUploadAvatar } from '../../lib/profile';
 import { supabase } from '../../lib/supabase';
 import { useTheme } from '../../theme';
 
@@ -14,6 +15,7 @@ type Props = {
   conversationId: string;
   title: string;
   description: string;
+  photoUrl: string | null;
   members: Member[];
   myId: string | undefined;
   onClose: () => void;
@@ -64,7 +66,7 @@ function GroupSettings({ conversationId, myId, amAdmin }: { conversationId: stri
 }
 
 export function GroupInfo(props: Props) {
-  const { visible, conversationId, title, description, members, myId, onClose, onChanged, onLeft } = props;
+  const { visible, conversationId, title, description, photoUrl, members, myId, onClose, onChanged, onLeft } = props;
   const { colors } = useTheme();
   const [name, setName] = useState(title);
   const [about, setAbout] = useState(description);
@@ -84,6 +86,25 @@ export function GroupInfo(props: Props) {
     const { error } = await job;
     if (error) Alert.alert('Group', typeof error === 'string' ? error : error.message);
     else onChanged();
+  }
+
+  const [uploading, setUploading] = useState(false);
+
+  async function changePhoto() {
+    if (!myId) return;
+    setUploading(true);
+    try {
+      const { path, error } = await pickAndUploadAvatar(myId);
+      if (error) return Alert.alert('Group', error);
+      if (!path) return;
+      const result = await supabase.rpc('set_group_photo', { p_conversation_id: conversationId, p_path: path });
+      if (result.error || !result.data) {
+        return Alert.alert('Group', result.error?.message ?? 'Only admins can change the photo.');
+      }
+      onChanged();
+    } finally {
+      setUploading(false);
+    }
   }
 
   async function toggleFriends() {
@@ -148,9 +169,18 @@ export function GroupInfo(props: Props) {
         </Pressable>
         <ScrollView contentContainerStyle={{ padding: 16, gap: 8 }} keyboardShouldPersistTaps="handled">
           <View style={{ alignItems: 'center', gap: 6 }}>
-            <View style={{ width: 88, height: 88, borderRadius: 44, backgroundColor: colors.personal, alignItems: 'center', justifyContent: 'center' }}>
-              <Text style={{ color: '#fff', fontSize: 36, fontWeight: '700' }}>{title.charAt(0).toUpperCase()}</Text>
-            </View>
+            <Pressable onPress={() => void changePhoto()} disabled={!amAdmin || uploading} style={{ alignItems: 'center' }}>
+              <View style={{ width: 88, height: 88, borderRadius: 44, overflow: 'hidden', backgroundColor: colors.personal, alignItems: 'center', justifyContent: 'center' }}>
+                {uploading ? (
+                  <ActivityIndicator color="#fff" />
+                ) : photoUrl ? (
+                  <Image source={{ uri: photoUrl }} style={{ width: 88, height: 88 }} />
+                ) : (
+                  <Text style={{ color: '#fff', fontSize: 36, fontWeight: '700' }}>{title.charAt(0).toUpperCase()}</Text>
+                )}
+              </View>
+              {amAdmin ? <Text style={link}>Change photo</Text> : null}
+            </Pressable>
             <Text style={{ color: colors.muted }}>Group · {members.length} members</Text>
           </View>
 
