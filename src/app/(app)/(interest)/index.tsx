@@ -10,11 +10,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { MenuButton } from '../../../components/menu';
 import { identityFor, useIdentities } from '../../../lib/identities';
+import { pickAndCompressPhoto } from '../../../lib/photos';
 import { publishPublicPost } from '../../../lib/public-posts';
 import { supabase } from '../../../lib/supabase';
 import { useTheme } from '../../../theme';
 
-type Pin = { id: string; title: string; url: string; source: string; credit: string; term: string; board_id?: string | null };
+type Pin = { id: string; title: string; url: string; source: string; credit: string; term: string; board_id?: string | null; path?: string };
 type Board = { id: string; name: string };
 type Tab = 'feed' | 'search' | 'liked' | 'boards';
 const COLS = 'id,title,url,source,credit,term,board_id';
@@ -32,6 +33,8 @@ export default function InterestHub() {
   const publicIdentity = identityFor(identities, 'public');
   const [postText, setPostText] = useState<string | null>(null);
   const [posting, setPosting] = useState(false);
+  const [mine, setMine] = useState<Pin[]>([]);
+  const [adding, setAdding] = useState(false);
   const [hidden, setHidden] = useState<string[]>([]);
   const [ratios, setRatios] = useState<Record<string, number>>({});
   const [tab, setTab] = useState<Tab>('feed');
@@ -56,6 +59,12 @@ export default function InterestHub() {
     const error = l.error ?? b.error;
     if (error) setMessage(error.message);
     setLiked(l.data ?? []);
+    // Your own uploads are private, so each needs a temporary link.
+    const own = await supabase.from('pins').select('id,board_id,image_path,caption').order('created_at', { ascending: false });
+    const rows = own.data ?? [];
+    const signed = rows.length ? await supabase.storage.from('pins').createSignedUrls(rows.map((r) => r.image_path), 3600) : null;
+    setMine(rows.map((r, i) => ({ id: r.id, board_id: r.board_id, path: r.image_path, title: r.caption,
+      url: signed?.data?.[i]?.signedUrl ?? '', source: '', credit: '', term: '' })));
     setBoards(b.data ?? []);
     return (l.data ?? []) as Pin[];
   }, []);
@@ -95,6 +104,42 @@ export default function InterestHub() {
     } finally {
       setPosting(false);
     }
+  }
+
+  async function addPhoto() {
+    if (!boardId || adding) return;
+    setAdding(true);
+    setMessage('');
+    try {
+      const photo = await pickAndCompressPhoto();
+      if (!photo) return;
+      if (!photo.photo) return setMessage(photo.error);
+      const { data } = await supabase.auth.getUser();
+      if (!data.user) return setMessage('Please sign in again.');
+      const path = `${data.user.id}/${Date.now()}.jpg`;
+      const up = await supabase.storage.from('pins').upload(path, photo.photo.arrayBuffer, { contentType: 'image/jpeg' });
+      if (up.error) return setMessage(up.error.message);
+      const { error } = await supabase.from('pins').insert({ board_id: boardId, image_path: path });
+      if (error) return setMessage(error.message);
+      await load();
+    } catch {
+      setMessage('Could not add that photo.');
+    } finally {
+      setAdding(false);
+    }
+  }
+
+  function removeMine(pin: Pin) {
+    Alert.alert('Delete this photo?', 'This cannot be undone.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: async () => {
+        const { error } = await supabase.from('pins').delete().eq('id', pin.id);
+        if (error) return setMessage(error.message);
+        await supabase.storage.from('pins').remove([pin.path!]);
+        setOpen(null);
+        await load();
+      } },
+    ]);
   }
 
   function report(pin: Pin) {
@@ -173,7 +218,7 @@ export default function InterestHub() {
     }
   }
 
-  const shown = tab === 'feed' ? feed : tab === 'search' ? results : tab === 'liked' ? liked : liked.filter((p) => p.board_id && p.board_id === boardId);
+  const shown = tab === 'feed' ? feed : tab === 'search' ? results : tab === 'liked' ? liked : [...mine, ...liked].filter((p) => p.board_id && p.board_id === boardId);
   const chip = (label: string, onPress: () => void, active = false) => (
     <Pressable key={label} accessibilityRole="button" onPress={onPress} style={[styles.chip, { borderColor: active ? colors.interest : colors.border }]}>
       <Text style={{ color: colors.ink }}>{label}</Text>
@@ -231,12 +276,12 @@ export default function InterestHub() {
           <View>
             <Image source={{ uri: open.url }} style={[styles.full, { aspectRatio: ratios[open.id] ?? 0.75 }]} contentFit="cover" cachePolicy="memory-disk" />
             <View style={styles.top}>{icon('arrow-back', 'Back', () => { setOpen(null); setPostText(null); setMessage(''); })}
-              {icon('flag-outline', 'Report and hide', () => report(open))}</View>
+              {open.path ? icon('trash-outline', 'Delete photo', () => removeMine(open)) : icon('flag-outline', 'Report and hide', () => report(open))}</View>
             <View style={styles.bottom}>
-              {icon(liked.some((p) => p.id === open.id) ? 'heart' : 'heart-outline', 'Like', () => void toggleLike(open))}
+              {!open.path && icon(liked.some((p) => p.id === open.id) ? 'heart' : 'heart-outline', 'Like', () => void toggleLike(open))}
               {icon('download-outline', 'Download', () => void download(open))}
               {icon('paper-plane-outline', 'Post to Public', () => setPostText((t) => (t === null ? '' : null)))}
-              {icon('link-outline', 'View source', () => void Linking.openURL(open.source))}
+              {!open.path && icon('link-outline', 'View source', () => void Linking.openURL(open.source))}
             </View>
           </View>
           <Text style={{ color: colors.ink }}>{open.title}{open.credit ? ` · ${open.credit}` : ''}</Text>
@@ -263,8 +308,9 @@ export default function InterestHub() {
             </View>
           )}
           {tab === 'boards' && <View style={styles.wrap}>{boards.map((b) => chip(b.name, () => setBoardId(b.id), b.id === boardId))}</View>}
+          {tab === 'boards' && boardId && chip(adding ? 'Adding…' : '+ Add photo', () => void addPhoto())}
           {!visible.length && (tab === 'liked' || tab === 'boards') && (
-            <Text style={{ color: colors.muted }}>{tab === 'liked' ? 'Like a pin and it shows up here.' : 'Make boards from your Liked pins.'}</Text>
+            <Text style={{ color: colors.muted }}>{tab === 'liked' ? 'Like a pin and it shows up here.' : 'Make a board from Liked pins, then add your own photos.'}</Text>
           )}
           {grid(visible.slice(0, count))}
         </ScrollView>
