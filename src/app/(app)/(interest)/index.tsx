@@ -4,8 +4,9 @@ import { Image } from 'expo-image';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as MediaLibrary from 'expo-media-library/legacy';
+import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { MenuButton } from '../../../components/menu';
@@ -13,6 +14,7 @@ import { fetchMyCommunities, type MyCommunity } from '../../../lib/communities';
 import { identityFor, useIdentities } from '../../../lib/identities';
 import { pickAndCompressPhoto } from '../../../lib/photos';
 import { publishPublicPost } from '../../../lib/public-posts';
+import { createAvatarSignedUrls } from '../../../lib/profile';
 import { supabase } from '../../../lib/supabase';
 import { useTheme } from '../../../theme';
 
@@ -44,6 +46,14 @@ async function searchesFile() {
 export default function InterestHub() {
   const { colors } = useTheme();
   const { identities } = useIdentities();
+  const router = useRouter();
+  const me = identityFor(identities, 'interest');
+  const [avatar, setAvatar] = useState<string | null>(null);
+  useEffect(() => {
+    const path = me?.avatar_url;
+    if (!path) return setAvatar(null);
+    void createAvatarSignedUrls([path]).then((urls) => setAvatar(urls.get(path) ?? null));
+  }, [me?.avatar_url]);
   const publicIdentity = identityFor(identities, 'public');
   const [postText, setPostText] = useState<string | null>(null);
   const [posting, setPosting] = useState(false);
@@ -68,6 +78,8 @@ export default function InterestHub() {
   const [searched, setSearched] = useState<string[]>([]);
   const [name, setName] = useState('');
   const [count, setCount] = useState(20);
+  const [slide, setSlide] = useState(0);
+  const { width } = useWindowDimensions();
   const [message, setMessage] = useState('');
 
   const load = useCallback(async () => {
@@ -204,9 +216,10 @@ export default function InterestHub() {
     if (next === 'feed') setFeed(rank(discover, [...searched.flatMap(wordsIn), ...liked.flatMap((p) => wordsIn(`${p.title} ${p.term}`))]));
   }
 
-  async function search() {
-    const term = query.trim().toLowerCase();
+  async function search(text = query) {
+    const term = text.trim().toLowerCase();
     if (!term) return;
+    setQuery(term);
     go('search');
     setResults([]);
     const terms = [...searched.filter((t) => t !== term), term].slice(-10);
@@ -297,6 +310,46 @@ export default function InterestHub() {
   );
   const visible = shown.filter((p) => !hidden.includes(p.id));
   const related = open ? rank(discover.filter((p) => p.id !== open.id && !hidden.includes(p.id)), wordsIn(`${open.title} ${open.term}`)).slice(0, 20) : [];
+  // Search page before you search: photos grouped by topic.
+  const topics = [...new Set(discover.map((p) => p.term).filter(Boolean))]
+    .map((term) => ({ term, pins: discover.filter((p) => p.term === term && !hidden.includes(p.id)).slice(0, 4) }))
+    .filter((t) => t.pins.length === 4)
+    .slice(0, 8);
+  const banners = topics.slice(0, 5);
+  const showIdeas = tab === 'search' && !results.length && !message;
+  const ideas = (
+    <View style={styles.column}>
+      <ScrollView horizontal pagingEnabled showsHorizontalScrollIndicator={false}
+        onMomentumScrollEnd={({ nativeEvent: n }) => setSlide(Math.round(n.contentOffset.x / n.layoutMeasurement.width))}>
+        {banners.map((t) => (
+          <Pressable key={t.term} accessibilityRole="button" accessibilityLabel={`Search ${t.term}`}
+            onPress={() => void search(t.term)} style={{ width: width - 24 }}>
+            <Image source={{ uri: t.pins[0].url }} style={styles.banner} contentFit="cover" cachePolicy="memory-disk" />
+            <Text style={styles.bannerText}>{t.term}</Text>
+          </Pressable>
+        ))}
+      </ScrollView>
+      <View style={styles.dots}>
+        {banners.map((t, i) => (
+          <View key={t.term} style={[styles.dot, { backgroundColor: i === slide ? colors.ink : colors.border }]} />
+        ))}
+      </View>
+      {topics.map((t) => (
+        <Pressable key={t.term} accessibilityRole="button" onPress={() => void search(t.term)} style={{ gap: 6 }}>
+          <Text style={{ color: colors.muted, fontSize: 12 }}>Ideas for you</Text>
+          <View style={styles.row}>
+            <Text style={[styles.more, { color: colors.ink, flex: 1, textTransform: 'capitalize' }]}>{t.term}</Text>
+            <Ionicons name="search" size={20} color={colors.ink} />
+          </View>
+          <View style={styles.strip}>
+            {t.pins.map((p) => (
+              <Image key={p.id} source={{ uri: p.url }} style={styles.stripImage} contentFit="cover" cachePolicy="memory-disk" />
+            ))}
+          </View>
+        </Pressable>
+      ))}
+    </View>
+  );
   const input = [styles.input, { color: colors.ink, borderColor: colors.border }];
 
   return (
@@ -316,7 +369,7 @@ export default function InterestHub() {
       {(tab === 'liked' || tab === 'boards') && (
         <View style={styles.row}>
           {chip('Liked', () => go('liked'), tab === 'liked')}
-          {chip('Boards', () => go('boards'), tab === 'boards')}
+          {chip('Boards', () => { setBoardId(null); go('boards'); }, tab === 'boards')}
         </View>
       )}
       {message ? <Text style={{ color: colors.muted }}>{message}</Text> : null}
@@ -349,6 +402,18 @@ export default function InterestHub() {
           onScroll={({ nativeEvent: n }) => {
             if (n.contentOffset.y + n.layoutMeasurement.height > n.contentSize.height - 600 && count < visible.length) setCount((c) => c + 20);
           }}>
+          {(tab === 'liked' || (tab === 'boards' && !board)) && (
+            <View style={styles.profile}>
+              <View style={[styles.avatar, { backgroundColor: colors.border }]}>
+                {avatar ? <Image source={{ uri: avatar }} style={styles.avatar} /> : <Ionicons name="person" size={32} color={colors.muted} />}
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text numberOfLines={1} style={[styles.more, { color: colors.ink }]}>{me?.display_name || me?.username || 'You'}</Text>
+                {me?.username ? <Text style={{ color: colors.muted }}>@{me.username}</Text> : null}
+              </View>
+              {me ? chip('Edit profile', () => router.push('/(app)/(interest)/edit-profile-interest')) : null}
+            </View>
+          )}
           {tab === 'liked' && liked.length > 0 && chip(selecting ? 'Cancel' : 'Select to make a board', () => { setSelecting(!selecting); setPicked([]); })}
           {selecting && (
             <View style={styles.row}>
@@ -356,7 +421,28 @@ export default function InterestHub() {
               {chip(`Create (${picked.length})`, () => void createBoard())}
             </View>
           )}
-          {tab === 'boards' && <View style={styles.wrap}>{boards.map((b) => chip(b.community_id ? `${b.name} · shared` : b.name, () => setBoardId(b.id), b.id === boardId))}</View>}
+          {tab === 'boards' && board && chip(`← ${board.name}`, () => setBoardId(null))}
+          {tab === 'boards' && !board && (
+            <View style={styles.covers}>
+              {boards.map((b) => {
+                const pins = [...mine, ...liked, ...theirs].filter((p) => p.board_id === b.id);
+                return (
+                  <Pressable key={b.id} accessibilityRole="button" accessibilityLabel={`Open ${b.name}`} onPress={() => setBoardId(b.id)} style={styles.cover}>
+                    <View style={[styles.collage, { backgroundColor: colors.border }]}>
+                      {pins[0] ? <Image source={{ uri: pins[0].url }} style={{ flex: 2 }} contentFit="cover" cachePolicy="memory-disk" /> : <View style={{ flex: 2 }} />}
+                      <View style={{ flex: 1, gap: 2 }}>
+                        {[1, 2].map((i) => pins[i]
+                          ? <Image key={i} source={{ uri: pins[i].url }} style={{ flex: 1 }} contentFit="cover" cachePolicy="memory-disk" />
+                          : <View key={i} style={{ flex: 1 }} />)}
+                      </View>
+                    </View>
+                    <Text numberOfLines={1} style={{ color: colors.ink, fontWeight: '700' }}>{b.name}</Text>
+                    <Text style={{ color: colors.muted, fontSize: 12 }}>{pins.length} {pins.length === 1 ? 'pin' : 'pins'}{b.community_id ? ' · shared' : ''}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
           {tab === 'boards' && board && ownsBoard && (
             <View style={styles.wrap}>
               {board.community_id
@@ -365,10 +451,10 @@ export default function InterestHub() {
             </View>
           )}
           {tab === 'boards' && boardId && chip(adding ? 'Adding…' : '+ Add photo', () => void addPhoto())}
-          {!visible.length && (tab === 'liked' || tab === 'boards') && (
+          {!visible.length && (tab === 'liked' || (tab === 'boards' && (!!board || !boards.length))) && (
             <Text style={{ color: colors.muted }}>{tab === 'liked' ? 'Like a pin and it shows up here.' : 'Make a board from Liked pins, then add your own photos.'}</Text>
           )}
-          {grid(visible.slice(0, count))}
+          {showIdeas ? ideas : grid(visible.slice(0, count))}
         </ScrollView>
       )}
       <View style={styles.nav} pointerEvents="box-none">
@@ -377,7 +463,7 @@ export default function InterestHub() {
           ['Search', 'search', tab === 'search', 'search'],
           ['Saved', 'person', tab === 'liked' || tab === 'boards', 'liked'],
         ] as const).map(([label, glyph, active, next]) => (
-          <Pressable key={label} accessibilityRole="button" accessibilityState={{ selected: active }} onPress={() => go(next)}
+          <Pressable key={label} accessibilityRole="button" accessibilityState={{ selected: active }} onPress={() => { if (next === 'search') { setQuery(''); setResults([]); setSlide(0); } go(next); }}
             style={[styles.navItem, { backgroundColor: colors.background, borderColor: active ? colors.interest : colors.border }]}>
             <Ionicons name={active ? glyph : `${glyph}-outline`} size={22} color={active ? colors.interest : colors.ink} />
             <Text style={{ color: active ? colors.interest : colors.ink, fontSize: 11 }}>{label}</Text>
@@ -405,4 +491,15 @@ const styles = StyleSheet.create({
   bottom: { position: 'absolute', bottom: 10, left: 0, right: 0, flexDirection: 'row', justifyContent: 'center', gap: 14 },
   icon: { width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center' },
   more: { fontSize: 17, fontWeight: '700' },
+  profile: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  avatar: { width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  covers: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 14 },
+  cover: { width: '48.5%', gap: 4 },
+  collage: { flexDirection: 'row', gap: 2, height: 130, borderRadius: 16, overflow: 'hidden' },
+  banner: { width: '100%', height: 260, borderRadius: 20 },
+  bannerText: { position: 'absolute', left: 16, right: 16, bottom: 16, color: '#FFFFFF', fontSize: 28, fontWeight: '700', textTransform: 'capitalize', textShadowColor: 'rgba(0,0,0,0.8)', textShadowRadius: 8 },
+  dots: { flexDirection: 'row', justifyContent: 'center', gap: 8 },
+  dot: { width: 8, height: 8, borderRadius: 4 },
+  strip: { flexDirection: 'row', gap: 2, borderRadius: 16, overflow: 'hidden' },
+  stripImage: { flex: 1, height: 160 },
 });
