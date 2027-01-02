@@ -11,14 +11,15 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { MenuButton } from '../../../components/menu';
 import { fetchMyCommunities, type MyCommunity } from '../../../lib/communities';
+import { deleteCommunityPin, fetchCommunityPins, signPins, uploadCommunityPin, type CommunityPin } from '../../../lib/community-pins';
 import { identityFor, useIdentities } from '../../../lib/identities';
-import { pickAndCompressPhoto } from '../../../lib/photos';
+import { pickAndCompressPhoto, type PreparedPhoto } from '../../../lib/photos';
 import { publishPublicPost } from '../../../lib/public-posts';
 import { createAvatarSignedUrls } from '../../../lib/profile';
 import { supabase } from '../../../lib/supabase';
 import { useTheme } from '../../../theme';
 
-type Pin = { id: string; title: string; url: string; source: string; credit: string; term: string; board_id?: string | null; path?: string; yours?: boolean };
+type Pin = { id: string; title: string; url: string; source: string; credit: string; term: string; board_id?: string | null; path?: string; yours?: boolean; ref?: string; own?: boolean };
 type Board = { id: string; name: string; owner_id: string; community_id: string | null };
 type Tab = 'feed' | 'search' | 'liked' | 'boards';
 const COLS = 'id,title,url,source,credit,term,board_id';
@@ -78,6 +79,9 @@ export default function InterestHub() {
   const [searched, setSearched] = useState<string[]>([]);
   const [name, setName] = useState('');
   const [count, setCount] = useState(20);
+  const [community, setCommunity] = useState<CommunityPin[]>([]);
+  const [draft, setDraft] = useState<{ photo: PreparedPhoto; title: string; topic: string } | null>(null);
+  const [publishing, setPublishing] = useState(false);
   const [slide, setSlide] = useState(0);
   const { width } = useWindowDimensions();
   const [message, setMessage] = useState('');
@@ -91,7 +95,7 @@ export default function InterestHub() {
     const error = l.error ?? b.error;
     if (error) setMessage(error.message);
     // Shared boards also return other members' rows, so keep yours apart.
-    const all = (l.data ?? []) as (Pin & { owner_id: string })[];
+    const all = await signPins((l.data ?? []) as (Pin & { owner_id: string })[]);
     const own_likes = all.filter((p) => p.owner_id === me).map(({ owner_id: _, ...p }) => p);
     setLiked(own_likes);
     setTheirs(all.filter((p) => p.owner_id !== me).map(({ owner_id: _, ...p }) => p));
@@ -173,10 +177,48 @@ export default function InterestHub() {
     }
   }
 
+  const loadCommunity = useCallback(async () => {
+    try {
+      setCommunity(await fetchCommunityPins(me?.id));
+    } catch {
+      setMessage('Could not load new pins.');
+    }
+  }, [me?.id]);
+  useEffect(() => { void loadCommunity(); }, [loadCommunity]);
+
+  async function choosePin() {
+    const picked = await pickAndCompressPhoto();
+    if (!picked) return;
+    if (!picked.photo) return setMessage(picked.error);
+    setMessage('');
+    setDraft({ photo: picked.photo, title: '', topic: '' });
+  }
+
+  async function publishPin() {
+    if (!me || !draft || publishing) return;
+    setPublishing(true);
+    try {
+      const error = await uploadCommunityPin(me.id, draft.photo, draft.title, draft.topic);
+      if (error) return setMessage(error);
+      setDraft(null);
+      await loadCommunity();
+    } catch {
+      setMessage('Could not publish that pin.');
+    } finally {
+      setPublishing(false);
+    }
+  }
+
   function removeMine(pin: Pin) {
     Alert.alert('Delete this photo?', 'This cannot be undone.', [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Delete', style: 'destructive', onPress: async () => {
+        if (pin.own && pin.ref) {
+          const failed = await deleteCommunityPin(pin.id, pin.ref);
+          if (failed) return setMessage(failed);
+          setOpen(null);
+          return void loadCommunity();
+        }
         const { error } = await supabase.from('pins').delete().eq('id', pin.id);
         if (error) return setMessage(error.message);
         await supabase.storage.from('pins').remove([pin.path!]);
@@ -197,7 +239,7 @@ export default function InterestHub() {
     Alert.alert('Report this photo?', 'It will also be hidden for you.', [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Report', style: 'destructive', onPress: async () => {
-        const { error } = await supabase.from('pin_reports').insert({ pin_id: pin.id, url: pin.url });
+        const { error } = await supabase.from('pin_reports').insert({ pin_id: pin.id, url: pin.ref ?? pin.url });
         if (error && error.code !== '23505') return setMessage(error.message);
         setHidden((h) => [...h, pin.id]);
         setOpen(null);
@@ -237,10 +279,10 @@ export default function InterestHub() {
 
   async function toggleLike(pin: Pin) {
     // Send only the columns of a like. Feed photos can carry extra ones the table rejects.
-    const row = { id: pin.id, title: pin.title, url: pin.url, source: pin.source, credit: pin.credit, term: pin.term };
+    const row = { id: pin.id, title: pin.title, url: pin.ref ?? pin.url, source: pin.source, credit: pin.credit, term: pin.term };
     const was = liked.some((p) => p.id === pin.id);
     // Change the heart at once, then save. Put it back if saving fails.
-    setLiked((list) => (was ? list.filter((p) => p.id !== pin.id) : [row, ...list]));
+    setLiked((list) => (was ? list.filter((p) => p.id !== pin.id) : [{ ...row, url: pin.url, ref: pin.ref }, ...list]));
     const { error } = was
       ? await supabase.from('liked_pins').delete().eq('id', pin.id)
       : await supabase.from('liked_pins').upsert(row, { onConflict: 'owner_id,id', ignoreDuplicates: true });
@@ -276,10 +318,12 @@ export default function InterestHub() {
     }
   }
 
-  const shown = tab === 'feed' ? feed : tab === 'search' ? results : tab === 'liked' ? liked : [...mine, ...liked, ...theirs].filter((p) => p.board_id && p.board_id === boardId);
+  const wanted = query.trim().toLowerCase();
+  const matches = wanted ? community.filter((p) => `${p.title} ${p.term}`.toLowerCase().includes(wanted)) : [];
+  const shown = tab === 'feed' ? [...community, ...feed] : tab === 'search' ? [...matches, ...results] : tab === 'liked' ? liked : [...mine, ...liked, ...theirs].filter((p) => p.board_id && p.board_id === boardId);
   const board = boards.find((b) => b.id === boardId);
   const ownsBoard = board?.owner_id === userId;
-  const canDelete = !!open?.path && (!!open.yours || ownsBoard);
+  const canDelete = !!open?.own || (!!open?.path && (!!open.yours || ownsBoard));
   const chip = (label: string, onPress: () => void, active = false) => (
     <Pressable key={label} accessibilityRole="button" onPress={onPress} style={[styles.chip, { borderColor: active ? colors.interest : colors.border }]}>
       <Text style={{ color: colors.ink }}>{label}</Text>
@@ -315,14 +359,14 @@ export default function InterestHub() {
     </View>
   );
   const visible = shown.filter((p) => !hidden.includes(p.id));
-  const related = open ? rank(discover.filter((p) => p.id !== open.id && !hidden.includes(p.id)), wordsIn(`${open.title} ${open.term}`)).slice(0, 20) : [];
+  const related = open ? rank([...community, ...discover].filter((p) => p.id !== open.id && !hidden.includes(p.id)), wordsIn(`${open.title} ${open.term}`)).slice(0, 20) : [];
   // Search page before you search: photos grouped by topic.
   const topics = [...new Set(discover.map((p) => p.term).filter(Boolean))]
     .map((term) => ({ term, pins: discover.filter((p) => p.term === term && !hidden.includes(p.id)).slice(0, 4) }))
     .filter((t) => t.pins.length === 4)
     .slice(0, 8);
   const banners = topics.slice(0, 5);
-  const showIdeas = tab === 'search' && !results.length && !message;
+  const showIdeas = tab === 'search' && !results.length && !matches.length && !message;
   const ideas = (
     <View style={styles.column}>
       <ScrollView horizontal pagingEnabled showsHorizontalScrollIndicator={false}
@@ -369,9 +413,29 @@ export default function InterestHub() {
             {chip('Search', () => void search())}
           </>
         ) : (
-          <Text style={[styles.more, { color: colors.ink }]}>{tab === 'feed' ? 'For you' : 'Saved'}</Text>
+          <>
+            <Text style={[styles.more, { color: colors.ink, flex: 1 }]}>{tab === 'feed' ? 'For you' : 'Saved'}</Text>
+            {tab === 'feed' && me && !open ? chip('+ Pin', () => void choosePin()) : null}
+          </>
         )}
       </View>
+      {tab === 'feed' && draft && !open && (
+        <View style={{ gap: 8 }}>
+          <Text style={{ color: colors.muted }}>Everyone signed in can see this pin.</Text>
+          <Image source={{ uri: draft.photo.uri }} style={{ height: 160, borderRadius: 16 }} contentFit="contain" />
+          {(['title', 'topic'] as const).map((key) => (
+            <View key={key} style={styles.row}>
+              <TextInput value={draft[key]} onChangeText={(text) => setDraft({ ...draft, [key]: text })}
+                maxLength={key === 'title' ? 100 : 40} placeholder={key === 'title' ? 'Title' : 'Topic, for example food'}
+                placeholderTextColor={colors.muted} style={input} />
+            </View>
+          ))}
+          <View style={styles.row}>
+            {chip(publishing ? 'Publishing…' : 'Publish', () => void publishPin(), true)}
+            {chip('Cancel', () => setDraft(null))}
+          </View>
+        </View>
+      )}
       {(tab === 'liked' || tab === 'boards') && (
         <View style={styles.row}>
           {chip('Liked', () => go('liked'), tab === 'liked')}
@@ -389,7 +453,7 @@ export default function InterestHub() {
           <View style={styles.actions}>
             {!open.path && icon(liked.some((p) => p.id === open.id) ? 'heart' : 'heart-outline', 'Like', () => void toggleLike(open))}
             {icon('paper-plane-outline', 'Post to Public', () => setPostText((t) => (t === null ? '' : null)))}
-            {!open.path && icon('link-outline', 'View source', () => void Linking.openURL(open.source))}
+            {!open.path && !!open.source && icon('link-outline', 'View source', () => void Linking.openURL(open.source))}
             <View style={{ flex: 1 }} />
             <Pressable accessibilityRole="button" onPress={() => void download(open)} style={[styles.save, { backgroundColor: colors.interest }]}>
               <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>Download</Text>

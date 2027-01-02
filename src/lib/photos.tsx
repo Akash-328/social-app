@@ -11,7 +11,7 @@ import { supabase } from './supabase';
 export const MAX_PHOTO_BYTES = 5 * 1024 * 1024; // 5 MB, matches the storage bucket's own limit
 export const MAX_PHOTO_BYTES_LABEL = '5 MB';
 
-type PreparedPhoto = {
+export type PreparedPhoto = {
   arrayBuffer: ArrayBuffer;
   width: number;
   height: number;
