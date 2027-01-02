@@ -12,6 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { MenuButton } from '../../../components/menu';
 import { fetchMyCommunities, type MyCommunity } from '../../../lib/communities';
 import { deleteCommunityPin, fetchCommunityPins, signPins, uploadCommunityPin, type CommunityPin } from '../../../lib/community-pins';
+import { fetchFollowCounts, fetchFollowing, setFollowing } from '../../../lib/interest-follows';
 import { identityFor, useIdentities } from '../../../lib/identities';
 import { pickAndCompressPhoto, type PreparedPhoto } from '../../../lib/photos';
 import { publishPublicPost } from '../../../lib/public-posts';
@@ -19,7 +20,7 @@ import { createAvatarSignedUrls } from '../../../lib/profile';
 import { supabase } from '../../../lib/supabase';
 import { useTheme } from '../../../theme';
 
-type Pin = { id: string; title: string; url: string; source: string; credit: string; term: string; board_id?: string | null; path?: string; yours?: boolean; ref?: string; own?: boolean };
+type Pin = { id: string; title: string; url: string; source: string; credit: string; term: string; board_id?: string | null; path?: string; yours?: boolean; ref?: string; own?: boolean; by?: string };
 type Board = { id: string; name: string; owner_id: string; community_id: string | null };
 type Tab = 'feed' | 'search' | 'liked' | 'boards';
 const COLS = 'id,title,url,source,credit,term,board_id';
@@ -82,6 +83,9 @@ export default function InterestHub() {
   const [community, setCommunity] = useState<CommunityPin[]>([]);
   const [draft, setDraft] = useState<{ photo: PreparedPhoto; title: string; topic: string } | null>(null);
   const [publishing, setPublishing] = useState(false);
+  const [person, setPerson] = useState<{ id: string; name: string } | null>(null);
+  const [following, setFollowingIds] = useState<string[]>([]);
+  const [counts, setCounts] = useState({ followers: 0, following: 0 });
   const [slide, setSlide] = useState(0);
   const { width } = useWindowDimensions();
   const [message, setMessage] = useState('');
@@ -186,6 +190,25 @@ export default function InterestHub() {
   }, [me?.id]);
   useEffect(() => { void loadCommunity(); }, [loadCommunity]);
 
+  // Counts are for the open person, or for you on the Saved page.
+  const countsFor = person?.id ?? me?.id;
+  useEffect(() => {
+    setCounts({ followers: 0, following: 0 });
+    if (!countsFor) return;
+    let active = true;
+    void fetchFollowCounts(countsFor).then((c) => { if (active) setCounts(c); });
+    return () => { active = false; };
+  }, [countsFor, following, tab]);
+  useEffect(() => { if (me?.id) void fetchFollowing(me.id).then(setFollowingIds); }, [me?.id]);
+
+  async function toggleFollow(id: string) {
+    if (!me) return setMessage('Set up your Interest profile first.');
+    const follow = !following.includes(id);
+    const error = await setFollowing(me.id, id, follow);
+    if (error) return setMessage(error);
+    setFollowingIds((list) => (follow ? [...list, id] : list.filter((x) => x !== id)));
+  }
+
   async function choosePin() {
     const picked = await pickAndCompressPhoto();
     if (!picked) return;
@@ -250,6 +273,7 @@ export default function InterestHub() {
   function go(next: Tab) {
     setPostText(null);
     setTab(next);
+    setPerson(null);
     setOpen(null);
     setCount(20);
     setSelecting(false);
@@ -320,7 +344,7 @@ export default function InterestHub() {
 
   const wanted = query.trim().toLowerCase();
   const matches = wanted ? community.filter((p) => `${p.title} ${p.term}`.toLowerCase().includes(wanted)) : [];
-  const shown = tab === 'feed' ? [...community, ...feed] : tab === 'search' ? [...matches, ...results] : tab === 'liked' ? liked : [...mine, ...liked, ...theirs].filter((p) => p.board_id && p.board_id === boardId);
+  const shown = tab === 'feed' ? [...community.filter((p) => following.includes(p.by)), ...community.filter((p) => !following.includes(p.by)), ...feed] : tab === 'search' ? [...matches, ...results] : tab === 'liked' ? liked : [...mine, ...liked, ...theirs].filter((p) => p.board_id && p.board_id === boardId);
   const board = boards.find((b) => b.id === boardId);
   const ownsBoard = board?.owner_id === userId;
   const canDelete = !!open?.own || (!!open?.path && (!!open.yours || ownsBoard));
@@ -459,7 +483,13 @@ export default function InterestHub() {
               <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>Download</Text>
             </Pressable>
           </View>
-          <Text style={{ color: colors.ink }}>{open.title}{open.credit ? ` · ${open.credit}` : ''}</Text>
+          <Text style={{ color: colors.ink }}>{open.title}{open.credit && !open.by ? ` · ${open.credit}` : ''}</Text>
+          {open.by ? (
+            <Pressable accessibilityRole="button" disabled={open.own}
+              onPress={() => { setPerson({ id: open.by!, name: open.credit }); setOpen(null); setPostText(null); }}>
+              <Text style={{ color: colors.interest, fontWeight: '700' }}>{open.own ? 'Your pin' : `@${open.credit} ›`}</Text>
+            </Pressable>
+          ) : null}
           {postText !== null && (
             <View style={styles.row}>
               <TextInput value={postText} onChangeText={setPostText} maxLength={500} placeholder="Say something (optional)"
@@ -469,6 +499,18 @@ export default function InterestHub() {
           )}
           <Text style={[styles.more, { color: colors.ink }]}>More like this</Text>
           {grid(related)}
+        </ScrollView>
+      ) : person ? (
+        <ScrollView contentContainerStyle={styles.page}>
+          <View style={styles.row}>
+            {chip('← Back', () => setPerson(null))}
+            <View style={{ flex: 1 }}>
+              <Text numberOfLines={1} style={[styles.more, { color: colors.ink }]}>@{person.name}</Text>
+              <Text style={{ color: colors.muted }}>{counts.followers} followers · {counts.following} following</Text>
+            </View>
+            {chip(following.includes(person.id) ? 'Following' : 'Follow', () => void toggleFollow(person.id), !following.includes(person.id))}
+          </View>
+          {grid(community.filter((p) => p.by === person.id && !hidden.includes(p.id)))}
         </ScrollView>
       ) : (
         <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled" scrollEventThrottle={200}
@@ -483,6 +525,7 @@ export default function InterestHub() {
               <View style={{ flex: 1 }}>
                 <Text numberOfLines={1} style={[styles.more, { color: colors.ink }]}>{me?.display_name || me?.username || 'You'}</Text>
                 {me?.username ? <Text style={{ color: colors.muted }}>@{me.username}</Text> : null}
+                <Text style={{ color: colors.muted }}>{counts.followers} followers · {counts.following} following</Text>
               </View>
               {me ? chip('Edit profile', () => router.push('/(app)/(interest)/edit-profile-interest')) : null}
             </View>

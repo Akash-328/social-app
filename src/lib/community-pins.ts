@@ -5,7 +5,7 @@ import { supabase } from './supabase';
 const BUCKET = 'community-pins';
 const PREFIX = 'cpin:';
 
-export type CommunityPin = { id: string; title: string; url: string; source: string; credit: string; term: string; ref: string; own: boolean };
+export type CommunityPin = { id: string; title: string; url: string; source: string; credit: string; term: string; ref: string; own: boolean; by: string };
 
 /** Turns saved "cpin:" references (also found in likes) into working links. */
 export async function signPins<T extends { url: string; ref?: string }>(pins: T[]): Promise<T[]> {
@@ -35,6 +35,7 @@ export async function fetchCommunityPins(myIdentityId: string | undefined): Prom
       credit: row.identities?.username ?? '',
       term: row.topic,
       own: row.identity_id === myIdentityId,
+      by: row.identity_id,
     }))
   );
 }
