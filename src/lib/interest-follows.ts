@@ -17,3 +17,21 @@ export async function setFollowing(me: string, them: string, follow: boolean) {
     : await supabase.from('interest_follows').delete().eq('follower_identity_id', me).eq('followed_identity_id', them);
   return error ? (follow ? 'Could not follow this person.' : 'Could not unfollow.') : null;
 }
+
+export async function fetchBlocked(me: string): Promise<{ id: string; name: string }[]> {
+  const { data } = await supabase.from('blocks').select('blocked_identity_id').eq('space', 'interest').eq('blocker_identity_id', me);
+  const ids = (data ?? []).map((row) => row.blocked_identity_id as string);
+  if (!ids.length) return [];
+  const names = await supabase.from('identities').select('id, username').in('id', ids);
+  return ids.map((id) => ({ id, name: names.data?.find((n) => n.id === id)?.username ?? 'unknown' }));
+}
+
+export async function blockPerson(username: string) {
+  const { error } = await supabase.rpc('block_identity', { p_space: 'interest', p_username: username });
+  return error ? 'Could not block this person.' : null;
+}
+
+export async function unblockPerson(id: string) {
+  const { error } = await supabase.rpc('unblock_identity', { p_blocked_identity_id: id });
+  return error ? 'Could not unblock this person.' : null;
+}

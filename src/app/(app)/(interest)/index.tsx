@@ -12,7 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { MenuButton } from '../../../components/menu';
 import { fetchMyCommunities, type MyCommunity } from '../../../lib/communities';
 import { deleteCommunityPin, fetchCommunityPins, signPins, uploadCommunityPin, type CommunityPin } from '../../../lib/community-pins';
-import { fetchFollowCounts, fetchFollowing, setFollowing } from '../../../lib/interest-follows';
+import { blockPerson, fetchBlocked, fetchFollowCounts, fetchFollowing, setFollowing, unblockPerson } from '../../../lib/interest-follows';
 import { identityFor, useIdentities } from '../../../lib/identities';
 import { pickAndCompressPhoto, type PreparedPhoto } from '../../../lib/photos';
 import { publishPublicPost } from '../../../lib/public-posts';
@@ -85,6 +85,8 @@ export default function InterestHub() {
   const [publishing, setPublishing] = useState(false);
   const [person, setPerson] = useState<{ id: string; name: string } | null>(null);
   const [following, setFollowingIds] = useState<string[]>([]);
+  const [blocked, setBlocked] = useState<{ id: string; name: string }[]>([]);
+  const [showBlocked, setShowBlocked] = useState(false);
   const [counts, setCounts] = useState({ followers: 0, following: 0 });
   const [slide, setSlide] = useState(0);
   const { width } = useWindowDimensions();
@@ -207,6 +209,29 @@ export default function InterestHub() {
     const error = await setFollowing(me.id, id, follow);
     if (error) return setMessage(error);
     setFollowingIds((list) => (follow ? [...list, id] : list.filter((x) => x !== id)));
+  }
+
+  useEffect(() => { if (me?.id) void fetchBlocked(me.id).then(setBlocked); }, [me?.id]);
+  const isBlocked = (pin: Pin) => blocked.some((b) => b.id === pin.by);
+
+  function block(target: { id: string; name: string }) {
+    if (!me) return setMessage('Set up your Interest profile first.');
+    Alert.alert(`Block @${target.name}?`, 'Their pins are hidden for you and you stop following each other.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Block', style: 'destructive', onPress: async () => {
+        const error = await blockPerson(target.name);
+        if (error) return setMessage(error);
+        setBlocked((list) => [...list, target]);
+        setFollowingIds((list) => list.filter((id) => id !== target.id));
+        setPerson(null);
+      } },
+    ]);
+  }
+
+  async function unblock(id: string) {
+    const error = await unblockPerson(id);
+    if (error) return setMessage(error);
+    setBlocked((list) => list.filter((b) => b.id !== id));
   }
 
   async function choosePin() {
@@ -382,8 +407,8 @@ export default function InterestHub() {
       ))}
     </View>
   );
-  const visible = shown.filter((p) => !hidden.includes(p.id));
-  const related = open ? rank([...community, ...discover].filter((p) => p.id !== open.id && !hidden.includes(p.id)), wordsIn(`${open.title} ${open.term}`)).slice(0, 20) : [];
+  const visible = shown.filter((p) => !hidden.includes(p.id) && !isBlocked(p));
+  const related = open ? rank([...community, ...discover].filter((p) => p.id !== open.id && !isBlocked(p) && !hidden.includes(p.id)), wordsIn(`${open.title} ${open.term}`)).slice(0, 20) : [];
   // Search page before you search: photos grouped by topic.
   const topics = [...new Set(discover.map((p) => p.term).filter(Boolean))]
     .map((term) => ({ term, pins: discover.filter((p) => p.term === term && !hidden.includes(p.id)).slice(0, 4) }))
@@ -510,6 +535,7 @@ export default function InterestHub() {
             </View>
             {chip(following.includes(person.id) ? 'Following' : 'Follow', () => void toggleFollow(person.id), !following.includes(person.id))}
           </View>
+          {chip('Block', () => block(person))}
           {grid(community.filter((p) => p.by === person.id && !hidden.includes(p.id)))}
         </ScrollView>
       ) : (
@@ -530,6 +556,13 @@ export default function InterestHub() {
               {me ? chip('Edit profile', () => router.push('/(app)/(interest)/edit-profile-interest')) : null}
             </View>
           )}
+          {tab === 'liked' && blocked.length > 0 && chip(`Blocked (${blocked.length})`, () => setShowBlocked(!showBlocked))}
+          {tab === 'liked' && showBlocked && blocked.map((b) => (
+            <View key={b.id} style={styles.row}>
+              <Text style={{ color: colors.ink, flex: 1 }}>@{b.name}</Text>
+              {chip('Unblock', () => void unblock(b.id))}
+            </View>
+          ))}
           {tab === 'liked' && liked.length > 0 && chip(selecting ? 'Cancel' : 'Select to make a board', () => { setSelecting(!selecting); setPicked([]); })}
           {selecting && (
             <View style={styles.row}>
