@@ -206,7 +206,9 @@ const MessageBubble = memo(function MessageBubble({
             mine ? styles.bubbleTextMine : styles.bubbleTextTheirs,
             deleted && styles.bubbleTextDeleted,
           ]}>
-          {message.body}
+          {message.body.split(/(@[a-z0-9_]{3,20})/g).map((part, i) =>
+            i % 2 ? <Text key={i} style={{ fontWeight: '800', textDecorationLine: 'underline' }}>{part}</Text> : part
+          )}
         </Text>
       )}
       <Text style={[styles.bubbleTime, mine ? styles.bubbleTimeMine : styles.bubbleTimeTheirs, big && styles.bareTime]}>
@@ -914,6 +916,13 @@ export default function Conversation() {
   const menuIsPinned = menuMessage ? pinned.some((p) => p.message_id === menuMessage.id) : false;
   const menuIsMine = menuMessage ? menuMessage.sender_identity_id === myIdentityId : false;
   const canSend = Boolean(draft.trim());
+  // Typing "@" at the end of the message suggests group members.
+  const mention = isGroup ? /(?:^|\s)@([a-z0-9_]*)$/i.exec(draft) : null;
+  const suggestions = mention
+    ? group.members
+        .filter((m) => m.id !== myIdentityId && `${m.username} ${m.name}`.toLowerCase().includes(mention[1].toLowerCase()))
+        .slice(0, 4)
+    : [];
   const showPeerBanner = peer !== null && !isGroup && (peer.relation !== 'friends' || peer.blockedByMe);
   const me = identityFor(identities, 'personal');
   const typingLabel = useTyping({
@@ -1108,6 +1117,13 @@ export default function Conversation() {
           </View>
         )}
 
+          {suggestions.map((m) => (
+            <Pressable key={m.id} accessibilityRole="button"
+              onPress={() => setDraft(draft.replace(/@[a-z0-9_]*$/i, `@${m.username} `))}
+              style={{ paddingHorizontal: 16, paddingVertical: 10 }}>
+              <Text style={{ color: colors.ink }}>{m.name} <Text style={{ color: colors.muted }}>@{m.username}</Text></Text>
+            </Pressable>
+          ))}
         <View style={styles.inputRow}>
           <View style={styles.inputPill}>
             <Pressable onPress={handleAttachPhoto} disabled={sendingPhoto} hitSlop={8} style={styles.attachButton}>
