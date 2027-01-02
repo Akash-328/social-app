@@ -238,11 +238,16 @@ export default function InterestHub() {
   async function toggleLike(pin: Pin) {
     // Send only the columns of a like. Feed photos can carry extra ones the table rejects.
     const row = { id: pin.id, title: pin.title, url: pin.url, source: pin.source, credit: pin.credit, term: pin.term };
-    const { error } = liked.some((p) => p.id === pin.id)
+    const was = liked.some((p) => p.id === pin.id);
+    // Change the heart at once, then save. Put it back if saving fails.
+    setLiked((list) => (was ? list.filter((p) => p.id !== pin.id) : [row, ...list]));
+    const { error } = was
       ? await supabase.from('liked_pins').delete().eq('id', pin.id)
-      : await supabase.from('liked_pins').insert(row);
-    if (error) return setMessage(error.message);
-    await load();
+      : await supabase.from('liked_pins').upsert(row, { onConflict: 'owner_id,id', ignoreDuplicates: true });
+    if (error) {
+      setMessage(error.message);
+      await load();
+    }
   }
 
   async function createBoard() {
