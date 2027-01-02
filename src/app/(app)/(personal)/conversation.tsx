@@ -159,6 +159,10 @@ const MessageBubble = memo(function MessageBubble({
   const deleted = Boolean(message.deleted_at);
   const big = !deleted && repliedBody === undefined && !message.forwarded && isLoneEmoji(message.body);
 
+  // A story reply is stored as text; show the story part as its own card.
+  const story = deleted ? null : /^Replied to (your story|“[\s\S]*?”):\n([\s\S]*)$/.exec(message.body);
+  const shownBody = story ? story[2] : message.body;
+
   return (
     <View>
     <Pressable
@@ -191,6 +195,14 @@ const MessageBubble = memo(function MessageBubble({
           ↪ Forwarded
         </Text>
       ) : null}
+      {story ? (
+        <View style={styles.storyCard}>
+          <Text style={styles.storyLabel}>◎ Story reply</Text>
+          <Text style={[styles.replyPreviewText, mine ? styles.replyTextMine : styles.replyTextTheirs]} numberOfLines={2}>
+            {story[1]}
+          </Text>
+        </View>
+      ) : null}
       {!deleted && (photoUrl || message.body === '📷 Photo') ? (
         <ChatPhoto
           messageId={message.id}
@@ -206,8 +218,8 @@ const MessageBubble = memo(function MessageBubble({
             mine ? styles.bubbleTextMine : styles.bubbleTextTheirs,
             deleted && styles.bubbleTextDeleted,
           ]}>
-          {message.body.split(/(@[a-z0-9_]{3,20})/g).map((part, i) =>
-            i % 2 ? <Text key={i} style={{ fontWeight: '800', textDecorationLine: 'underline' }}>{part}</Text> : part
+          {shownBody.split(/(@[a-z0-9_]{3,20})/g).map((part, i) =>
+            i % 2 ? <Text key={i} style={mine ? styles.mentionMine : styles.mentionTheirs}>{part}</Text> : part
           )}
         </Text>
       )}
@@ -1425,7 +1437,11 @@ function createStyles(colors: Palette) {
     },
     bubbleHighlight: { borderWidth: 2, borderColor: colors.muted },
     bubbleText: { fontSize: 16 },
-    bubbleTextMine: { color: '#ffffff' },
+    bubbleTextMine: { color: '#FFF1B8' },
+    mentionMine: { fontWeight: '800', color: '#7FF5D0' },
+    mentionTheirs: { fontWeight: '800', color: colors.sent },
+    storyCard: { borderWidth: 1, borderColor: colors.accent, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 6, marginVertical: 3, gap: 2 },
+    storyLabel: { color: colors.accent, fontSize: 11, fontWeight: '800' },
     bubbleTextTheirs: { color: colors.ink },
     bubbleTextDeleted: { fontStyle: 'italic', opacity: 0.7 },
     bubblePhoto: { padding: 3 },
@@ -1514,19 +1530,19 @@ function createStyles(colors: Palette) {
     reactionChosen: { backgroundColor: colors.border },
     reactionEmoji: { fontSize: 26, color: colors.ink },
     reactionPill: {
+      borderWidth: 1.5,
+      borderColor: colors.accent,
+      paddingHorizontal: 9,
+      paddingVertical: 2,
       marginTop: -7,
       marginBottom: 2,
-      paddingHorizontal: 7,
-      paddingVertical: 1,
       borderRadius: 12,
       backgroundColor: colors.surface,
-      borderWidth: 1.5,
-      borderColor: colors.background,
       elevation: 2,
     },
     reactionPillMine: { alignSelf: 'flex-end', marginRight: 10 },
     reactionPillTheirs: { alignSelf: 'flex-start', marginLeft: 10 },
-    reactionPillText: { fontSize: 14, color: colors.ink },
+    reactionPillText: { fontSize: 17, color: colors.ink },
     profileScreen: { flex: 1, backgroundColor: colors.background },
     profileHeader: {
       flexDirection: 'row',
