@@ -236,7 +236,8 @@ export default function InterestHub() {
   }
 
   async function toggleLike(pin: Pin) {
-    const { board_id: _, ...row } = pin;
+    // Send only the columns of a like. Feed photos can carry extra ones the table rejects.
+    const row = { id: pin.id, title: pin.title, url: pin.url, source: pin.source, credit: pin.credit, term: pin.term };
     const { error } = liked.some((p) => p.id === pin.id)
       ? await supabase.from('liked_pins').delete().eq('id', pin.id)
       : await supabase.from('liked_pins').insert(row);
@@ -379,12 +380,15 @@ export default function InterestHub() {
             <Image source={{ uri: open.url }} style={[styles.full, { aspectRatio: ratios[open.id] ?? 0.75 }]} contentFit="cover" cachePolicy="memory-disk" />
             <View style={styles.top}>{icon('arrow-back', 'Back', () => { setOpen(null); setPostText(null); setMessage(''); })}
               {canDelete ? icon('trash-outline', 'Delete photo', () => removeMine(open)) : icon('flag-outline', 'Report and hide', () => report(open))}</View>
-            <View style={styles.bottom}>
-              {!open.path && icon(liked.some((p) => p.id === open.id) ? 'heart' : 'heart-outline', 'Like', () => void toggleLike(open))}
-              {icon('download-outline', 'Download', () => void download(open))}
-              {icon('paper-plane-outline', 'Post to Public', () => setPostText((t) => (t === null ? '' : null)))}
-              {!open.path && icon('link-outline', 'View source', () => void Linking.openURL(open.source))}
-            </View>
+          </View>
+          <View style={styles.actions}>
+            {!open.path && icon(liked.some((p) => p.id === open.id) ? 'heart' : 'heart-outline', 'Like', () => void toggleLike(open))}
+            {icon('paper-plane-outline', 'Post to Public', () => setPostText((t) => (t === null ? '' : null)))}
+            {!open.path && icon('link-outline', 'View source', () => void Linking.openURL(open.source))}
+            <View style={{ flex: 1 }} />
+            <Pressable accessibilityRole="button" onPress={() => void download(open)} style={[styles.save, { backgroundColor: colors.interest }]}>
+              <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>Download</Text>
+            </Pressable>
           </View>
           <Text style={{ color: colors.ink }}>{open.title}{open.credit ? ` · ${open.credit}` : ''}</Text>
           {postText !== null && (
@@ -488,9 +492,10 @@ const styles = StyleSheet.create({
   thumb: { width: '100%', borderRadius: 16 },
   full: { width: '100%', borderRadius: 24 },
   top: { position: 'absolute', top: 10, left: 10, right: 10, flexDirection: 'row', justifyContent: 'space-between' },
-  bottom: { position: 'absolute', bottom: 10, left: 0, right: 0, flexDirection: 'row', justifyContent: 'center', gap: 14 },
   icon: { width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center' },
   more: { fontSize: 17, fontWeight: '700' },
+  actions: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  save: { paddingHorizontal: 20, paddingVertical: 12, borderRadius: 22 },
   profile: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   avatar: { width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   covers: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 14 },
